@@ -19,6 +19,8 @@ struct ResultsFile {
     results: BTreeMap<String, VariantResult>,
     /// A full hardware check finished on this hardware (not just a measured download).
     checked: bool,
+    /// When that check finished (Unix ms); absent in files from before 0.3.5.
+    checked_at_ms: Option<u64>,
 }
 
 #[derive(Debug, Clone)]
@@ -113,6 +115,15 @@ impl ResultsStore {
 
     pub fn mark_checked(&mut self) {
         self.file.checked = true;
+        self.file.checked_at_ms = std::time::SystemTime::now()
+            .duration_since(std::time::UNIX_EPOCH)
+            .ok()
+            .map(|d| d.as_millis() as u64);
+    }
+
+    /// When the last full check on this hardware finished, if known.
+    pub fn checked_at_ms(&self) -> Option<u64> {
+        self.file.checked_at_ms.filter(|_| self.checked())
     }
 
     pub fn calibrations(&self) -> &[Calibration] {

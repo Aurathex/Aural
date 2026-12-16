@@ -34,7 +34,7 @@ const settings: Settings = {
   schema_version: 1,
   hotkey: { keys: ["Ctrl", "Win"], mode: "push_to_talk" },
   audio: { device: null },
-  stt: { active_model: null, active_variant: null },
+  stt: { active_model: null, active_variant: null, idle_unload_minutes: 10 },
   startup: { launch_at_login: false },
   ui: { pill_position: "bottom", sounds: true },
   live: { enabled: true },
@@ -70,17 +70,17 @@ function model(
     variants: backends.map((b) => `${id}@${b}`),
     runtime: engine === "whisper" ? "ggml" : "onnx",
     precision,
+    retired: false,
   };
 }
 
 const models: ModelStatus[] = [
   model("parakeet-tdt-0.6b-v2-int8", "Parakeet TDT 0.6B v2", "parakeet", "Very accurate for English. Quick on most modern PCs.", 661_331_448, 2048, ["cpu", "directml"], "CC-BY-4.0", "int8"),
   model("parakeet-tdt-0.6b-v3-int8", "Parakeet TDT 0.6B v3", "parakeet", "Newer Parakeet that also understands 24 other European languages. Very accurate.", 670_619_706, 2048, ["cpu", "directml"], "CC-BY-4.0", "int8"),
-  model("moonshine-base-int8", "Moonshine base", "moonshine", "Small and quick. A good fit for older or low-memory PCs.", 66_774_609, 512, ["cpu"], "MIT", "int8"),
+  model("moonshine-streaming-small", "Moonshine Streaming small", "moonshine", "Shows your words while you speak. Light on memory.", 275_000_000, 768, ["cpu"], "MIT", "int8"),
   model("whisper-large-v3-turbo-q5", "Whisper large-v3 turbo", "whisper", "Whisper's large model, sped up. Very accurate; works best with a graphics card.", 574_041_195, 1536, ["cpu", "vulkan"], "MIT", "q5_0"),
-  model("whisper-distil-large-v3.5", "Distil-Whisper large-v3.5", "whisper", "A faster, lighter version of Whisper's large model. Very accurate; works best with a graphics card.", 1_519_521_155, 3072, ["cpu", "vulkan"], "MIT", "fp16"),
-  model("whisper-small.en-q8", "Whisper small.en", "whisper", "Good accuracy, lighter on memory. A solid choice for older PCs.", 264_477_561, 1024, ["cpu", "vulkan"], "MIT", "q8_0"),
-  model("whisper-base.en-q8", "Whisper base.en", "whisper", "Smallest and quickest to download. Less accurate.", 81_781_811, 512, ["cpu", "vulkan"], "MIT", "q8_0"),
+  // Retired in 0.3.5; listed because this demo PC still has it.
+  { ...model("whisper-small.en-q8", "Whisper small.en", "whisper", "Good accuracy, lighter on memory.", 264_477_561, 1024, ["cpu", "vulkan"], "MIT", "q8_0"), retired: true, state: { kind: "installed" }, removable: true },
 ];
 
 function result(variant: string, wer: number, p50: number, ram: number, vram: number | null, measured: boolean, load = 1500): VariantResult {
@@ -134,56 +134,35 @@ const results: VariantResult[] = gpuPc
       result("parakeet-tdt-0.6b-v2-int8@directml", 0.005, 664, 769, 1001, true, 3021),
       result("parakeet-tdt-0.6b-v3-int8@cpu", 0.012, 320, 900, null, false),
       result("parakeet-tdt-0.6b-v3-int8@directml", 0.012, 610, 900, 1100, false),
-      result("moonshine-base-int8@cpu", 0.023, 460, 250, null, false),
+      result("moonshine-streaming-small@cpu", 0.03, 300, 420, null, false),
       result("whisper-large-v3-turbo-q5@cpu", 0.02, 15_200, 1004, null, false),
-      result("whisper-large-v3-turbo-q5@vulkan", 0.02, 310, 620, 1200, false),
-      result("whisper-distil-large-v3.5@cpu", 0.03, 14_500, 1885, null, false),
-      result("whisper-distil-large-v3.5@vulkan", 0.03, 320, 1105, 1800, false),
-      result("whisper-small.en-q8@cpu", 0.031, 2_700, 562, null, false),
-      result("whisper-small.en-q8@vulkan", 0.031, 150, 400, 700, false),
-      result("whisper-base.en-q8@cpu", 0.049, 800, 275, null, false),
-      result("whisper-base.en-q8@vulkan", 0.049, 90, 300, 400, false),
+      result("whisper-large-v3-turbo-q5@vulkan", 0.004, 310, 620, 1200, false),
     ]
   : [
       result("parakeet-tdt-0.6b-v2-int8@cpu", 0.005, 460, 772, null, true, 2600),
       result("parakeet-tdt-0.6b-v3-int8@cpu", 0.012, 430, 900, null, false),
-      result("moonshine-base-int8@cpu", 0.023, 610, 250, null, false),
+      result("moonshine-streaming-small@cpu", 0.03, 420, 420, null, false),
       result("whisper-large-v3-turbo-q5@cpu", 0.02, 21_000, 1004, null, false),
-      result("whisper-distil-large-v3.5@cpu", 0.03, 20_000, 1885, null, false),
-      result("whisper-small.en-q8@cpu", 0.031, 3_800, 562, null, false),
-      result("whisper-base.en-q8@cpu", 0.049, 1_100, 275, null, false),
     ];
 
 const labels: Record<string, Label[]> = gpuPc
   ? {
-      "parakeet-tdt-0.6b-v2-int8@cpu": L(R, A, F),
+      "parakeet-tdt-0.6b-v2-int8@cpu": L(R, F),
       "parakeet-tdt-0.6b-v2-int8@directml": [],
       "parakeet-tdt-0.6b-v3-int8@cpu": [],
       "parakeet-tdt-0.6b-v3-int8@directml": [],
-      "moonshine-base-int8@cpu": [],
+      "moonshine-streaming-small@cpu": L("live_text"),
       "whisper-large-v3-turbo-q5@cpu": slow,
-      "whisper-large-v3-turbo-q5@vulkan": [],
-      "whisper-distil-large-v3.5@cpu": slow,
-      "whisper-distil-large-v3.5@vulkan": [],
-      "whisper-small.en-q8@cpu": [],
-      "whisper-small.en-q8@vulkan": [],
-      "whisper-base.en-q8@cpu": [],
-      "whisper-base.en-q8@vulkan": [],
+      "whisper-large-v3-turbo-q5@vulkan": L(A),
     }
   : {
       "parakeet-tdt-0.6b-v2-int8@cpu": L(R, A, F),
       "parakeet-tdt-0.6b-v2-int8@directml": noGpu,
       "parakeet-tdt-0.6b-v3-int8@cpu": [],
       "parakeet-tdt-0.6b-v3-int8@directml": noGpu,
-      "moonshine-base-int8@cpu": [],
+      "moonshine-streaming-small@cpu": L("live_text"),
       "whisper-large-v3-turbo-q5@cpu": slow,
       "whisper-large-v3-turbo-q5@vulkan": noGpu,
-      "whisper-distil-large-v3.5@cpu": [{ label: "wont_work_well", reason: { kind: "not_enough_memory", need_mb: 3072 } }],
-      "whisper-distil-large-v3.5@vulkan": noGpu,
-      "whisper-small.en-q8@cpu": [],
-      "whisper-small.en-q8@vulkan": noGpu,
-      "whisper-base.en-q8@cpu": [],
-      "whisper-base.en-q8@vulkan": noGpu,
     };
 
 if (!fresh) {
@@ -213,7 +192,19 @@ const state: AppState = {
   last_transcript_available: false,
   results: fresh ? [] : results,
   labels: fresh ? {} : labels,
-  hardware_test: { running: false, step: null, done: 0, total: 0, tested: !fresh, stale: false, test_models_installed: !fresh },
+  hardware_test: {
+    running: false,
+    step: null,
+    done: 0,
+    total: 0,
+    tested: !fresh,
+    stale: false,
+    test_models_installed: !fresh,
+    started_at_ms: null,
+    download_done: 0,
+    download_total: 0,
+    tested_at_ms: fresh ? null : Date.now() - 3 * 86_400_000,
+  },
   live: "phrases",
   words: {
     entries: [
@@ -274,18 +265,45 @@ function runTest(allowDownload: boolean) {
     { step: "estimating" },
   ];
   let i = 0;
-  state.hardware_test = { ...state.hardware_test, running: true, step: steps[0]!, done: 0, total: steps.length };
+  state.hardware_test = {
+    ...state.hardware_test,
+    running: true,
+    step: steps[0]!,
+    done: 0,
+    total: steps.length,
+    started_at_ms: Date.now(),
+    download_done: 0,
+    download_total: allowDownload ? 75_000_000 : 0,
+  };
   testTimer = window.setInterval(() => {
     i++;
     if (i >= steps.length) {
       window.clearInterval(testTimer);
       state.results = results;
       state.labels = allowDownload ? labels : {};
-      state.hardware_test = { running: false, step: { step: "done" }, done: 0, total: 0, tested: true, stale: false, test_models_installed: allowDownload };
+      state.hardware_test = {
+        running: false,
+        step: { step: "done" },
+        done: 0,
+        total: 0,
+        tested: true,
+        stale: false,
+        test_models_installed: allowDownload,
+        started_at_ms: null,
+        download_done: 0,
+        download_total: 0,
+        tested_at_ms: Date.now(),
+      };
       emit("state-changed", structuredClone(state));
       return;
     }
-    state.hardware_test = { ...state.hardware_test, step: steps[i]!, done: i };
+    const downloading = steps[i]!.step === "downloading_probes";
+    state.hardware_test = {
+      ...state.hardware_test,
+      step: steps[i]!,
+      done: i,
+      download_done: downloading ? 40_000_000 : state.hardware_test.download_total,
+    };
     emit("hwtest-progress", structuredClone(state.hardware_test));
   }, 900);
 }
@@ -327,8 +345,10 @@ export const demo = {
         state.hardware_test = { ...state.hardware_test, running: false, step: null };
         emit("state-changed", structuredClone(state));
         return undefined as T;
+      case "download_and_use":
       case "download_model": {
-        const m = state.models.find((x) => x.id === args?.id);
+        const variant = (args?.variant as string | undefined) ?? null;
+        const m = state.models.find((x) => x.id === (variant?.split("@")[0] ?? args?.id));
         if (m) {
           let done = 0;
           m.state = { kind: "downloading", downloaded: 0, total: m.size_bytes };
@@ -337,11 +357,15 @@ export const demo = {
             emit("model-progress", { id: m.id, downloaded: done, total: m.size_bytes });
             if (done >= m.size_bytes) {
               window.clearInterval(t);
+              if (variant) {
+                for (const o of state.models) if (o.state.kind === "active") o.state = { kind: "installed" };
+                state.settings.stt.active_model = null;
+              }
               m.state = state.settings.stt.active_model ? { kind: "installed" } : { kind: "active" };
               m.removable = m.state.kind === "installed";
               if (!state.settings.stt.active_model) {
                 state.settings.stt.active_model = m.id;
-                state.settings.stt.active_variant = `${m.id}@cpu`;
+                state.settings.stt.active_variant = variant ?? `${m.id}@cpu`;
                 state.engine = { state: "ready", model: m.id, label: m.name, backend: "cpu" };
               }
               emit("state-changed", structuredClone(state));

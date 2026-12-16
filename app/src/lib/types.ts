@@ -7,7 +7,7 @@ export interface Settings {
   schema_version: number;
   hotkey: { keys: string[]; mode: HotkeyMode };
   audio: { device: string | null };
-  stt: { active_model: string | null; active_variant: string | null };
+  stt: { active_model: string | null; active_variant: string | null; idle_unload_minutes: number };
   startup: { launch_at_login: boolean };
   ui: { pill_position: PillPosition; sounds: boolean };
   live: { enabled: boolean };
@@ -132,6 +132,8 @@ export interface ModelStatus {
   variants: string[];
   runtime: "onnx" | "ggml";
   precision: string;
+  /** No longer offered; listed only because it is installed. */
+  retired: boolean;
 }
 
 export interface InputDevice {
@@ -280,6 +282,13 @@ export interface HwTestStatus {
   stale: boolean;
   /** The two small test models are already on this PC. */
   test_models_installed: boolean;
+  /** When the running check started (Unix ms). */
+  started_at_ms: number | null;
+  /** Test-model download progress in bytes, while downloading them. */
+  download_done: number;
+  download_total: number;
+  /** When this PC was last checked (Unix ms). */
+  tested_at_ms: number | null;
 }
 
 export interface TouchupPreview {

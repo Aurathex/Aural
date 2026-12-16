@@ -72,13 +72,35 @@ pub struct AudioSettings {
     pub device: Option<String>,
 }
 
-#[derive(Debug, Clone, Default, PartialEq, Eq, Serialize, Deserialize)]
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
 #[serde(default)]
 pub struct SttSettings {
-    /// Catalog id of the model used for dictation (kept in step with ctive_variant).
+    /// Catalog id of the model used for dictation (kept in step with `active_variant`).
     pub active_model: Option<String>,
     /// The model variant used for dictation: `<model id>@<backend>`.
     pub active_variant: Option<String>,
+    /// Free the speech and writing models' memory after this many minutes without
+    /// dictation (0: keep them loaded). They load again when the hotkey is pressed,
+    /// while you speak.
+    pub idle_unload_minutes: u32,
+}
+
+impl Default for SttSettings {
+    fn default() -> Self {
+        Self {
+            active_model: None,
+            active_variant: None,
+            idle_unload_minutes: DEFAULT_IDLE_UNLOAD_MINUTES,
+        }
+    }
+}
+
+pub const DEFAULT_IDLE_UNLOAD_MINUTES: u32 = 10;
+
+/// Whether loaded models should be freed now: idle long enough, not in use, and the
+/// setting is on.
+pub fn should_unload_idle(idle_secs: u64, minutes: u32, in_use: bool) -> bool {
+    minutes > 0 && !in_use && idle_secs >= u64::from(minutes) * 60
 }
 
 /// v0.1 saved only a model and ran everything on the CPU: give such settings the
@@ -453,5 +475,23 @@ mod tests {
             .map(|e| e.unwrap().file_name().to_string_lossy().into_owned())
             .collect();
         assert_eq!(names, vec!["settings.json".to_string()]);
+    }
+
+    #[test]
+    fn models_are_freed_only_after_the_idle_time_and_never_mid_dictation() {
+        assert!(!should_unload_idle(599, 10, false));
+        assert!(should_unload_idle(600, 10, false));
+        assert!(!should_unload_idle(3_600, 10, true));
+        assert!(
+            !should_unload_idle(86_400, 0, false),
+            "0 keeps models loaded"
+        );
+    }
+
+    #[test]
+    fn settings_from_before_idle_unload_get_the_default() {
+        let s: Settings = serde_json::from_str(r#"{"stt":{"active_model":"m"}}"#).unwrap();
+        assert_eq!(s.stt.idle_unload_minutes, DEFAULT_IDLE_UNLOAD_MINUTES);
+        assert_eq!(s.stt.active_model.as_deref(), Some("m"));
     }
 }

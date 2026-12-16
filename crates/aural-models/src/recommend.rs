@@ -131,25 +131,15 @@ pub fn compatible(entry: &ModelEntry, hw: &HardwareProfile) -> bool {
     hw.total_ram_mb >= entry.min_ram_mb()
 }
 
-/// Parakeet needs a reasonably modern CPU to feel instant; older or smaller machines
-/// get Whisper small.en, and very low-memory machines get base.en.
+/// Before the PC check: Parakeet v2 (fast and accurate on any processor with the
+/// memory for it), else Moonshine Streaming small for very low-memory PCs. Retired
+/// models are never suggested.
 pub fn recommend<'a>(catalog: &'a Catalog, hw: &HardwareProfile) -> Option<&'a str> {
-    let modern = hw.total_ram_mb >= 8_000 && hw.logical_cores >= 4 && hw.avx2;
-    let preferred: &[&str] = if modern {
-        &[
-            "parakeet-tdt-0.6b-v2-int8",
-            "whisper-small.en-q8",
-            "whisper-base.en-q8",
-        ]
-    } else if hw.total_ram_mb >= 4_000 {
-        &["whisper-small.en-q8", "whisper-base.en-q8"]
-    } else {
-        &["whisper-base.en-q8"]
-    };
+    let preferred: &[&str] = &["parakeet-tdt-0.6b-v2-int8", "moonshine-streaming-small"];
     preferred
         .iter()
         .filter_map(|id| catalog.get(id))
-        .find(|m| compatible(m, hw))
+        .find(|m| !m.retired && compatible(m, hw))
         .map(|m| m.id.as_str())
 }
 
@@ -230,29 +220,36 @@ mod tests {
         );
     }
 
+    /// Parakeet runs on any processor with enough memory; Whisper small and base are
+    /// retired (Parakeet is faster on a processor and more accurate).
     #[test]
-    fn low_ram_or_no_avx2_or_few_cores_gets_small_whisper() {
+    fn slower_pcs_still_get_parakeet_when_it_fits() {
         let c = Catalog::builtin();
+        for pc in [
+            hw(6_000, 8, true),
+            hw(16_000, 8, false),
+            hw(16_000, 2, true),
+        ] {
+            assert_eq!(recommend(&c, &pc), Some("parakeet-tdt-0.6b-v2-int8"));
+        }
+    }
+
+    #[test]
+    fn very_low_ram_gets_moonshine_streaming_small() {
         assert_eq!(
-            recommend(&c, &hw(6_000, 8, true)),
-            Some("whisper-small.en-q8")
-        );
-        assert_eq!(
-            recommend(&c, &hw(16_000, 8, false)),
-            Some("whisper-small.en-q8")
-        );
-        assert_eq!(
-            recommend(&c, &hw(16_000, 2, true)),
-            Some("whisper-small.en-q8")
+            recommend(&Catalog::builtin(), &hw(1_500, 2, false)),
+            Some("moonshine-streaming-small")
         );
     }
 
     #[test]
-    fn very_low_ram_gets_base_whisper() {
-        assert_eq!(
-            recommend(&Catalog::builtin(), &hw(3_000, 2, false)),
-            Some("whisper-base.en-q8")
-        );
+    fn a_retired_model_is_never_recommended() {
+        let c = Catalog::builtin();
+        for pc in [hw(512, 1, false), hw(1_500, 2, false), hw(64_000, 32, true)] {
+            if let Some(id) = recommend(&c, &pc) {
+                assert!(!c.get(id).unwrap().retired, "{id}");
+            }
+        }
     }
 
     #[test]

@@ -246,6 +246,7 @@
       "precision": "int8",
       "streaming": false,
       "probe": false,
+      "retired": true,
       "description": "Small and quick. A good fit for older or low-memory PCs.",
       "languages": [
         "en"
@@ -308,6 +309,7 @@
       "precision": "fp32",
       "streaming": true,
       "probe": false,
+      "retired": true,
       "description": "Shows your words as you speak. Very small and quick; makes more mistakes than the bigger models.",
       "languages": [
         "en"
@@ -526,6 +528,7 @@
       "precision": "fp16",
       "streaming": false,
       "probe": false,
+      "retired": true,
       "description": "A faster, lighter version of Whisper's large model. Very accurate; works best with a graphics card.",
       "languages": [
         "en"
@@ -584,6 +587,7 @@
       "precision": "q8_0",
       "streaming": false,
       "probe": false,
+      "retired": true,
       "description": "Good accuracy, lighter on memory. A solid choice for older PCs.",
       "languages": [
         "en"
@@ -642,6 +646,7 @@
       "precision": "q8_0",
       "streaming": false,
       "probe": false,
+      "retired": true,
       "description": "Smallest and quickest to download. Less accurate.",
       "languages": [
         "en"

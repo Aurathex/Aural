@@ -242,6 +242,7 @@ pub fn run() {
             commands::pause_hotkey,
             commands::save_settings,
             commands::download_model,
+            commands::download_and_use,
             commands::cancel_download,
             commands::remove_model,
             commands::use_variant,

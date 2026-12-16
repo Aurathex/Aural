@@ -27,7 +27,7 @@ pub fn evaluate(
     let calibrations = calibrations(catalog, store);
     let stale = store.is_stale(hw);
     let mut rows = Vec::new();
-    for model in catalog.models.iter().filter(|m| !m.probe) {
+    for model in catalog.models.iter().filter(|m| !m.probe && !m.retired) {
         for v in &model.variants {
             let result = store
                 .get(&model.variant_id(v.backend))
@@ -378,6 +378,13 @@ pub struct HwTestStatus {
     pub stale: bool,
     /// The small test models are already downloaded (a re-check needs no download).
     pub test_models_installed: bool,
+    /// When the running check started (Unix ms), for elapsed and remaining time.
+    pub started_at_ms: Option<u64>,
+    /// Test-model download progress in bytes.
+    pub download_done: u64,
+    pub download_total: u64,
+    /// When this PC was last checked (Unix ms).
+    pub tested_at_ms: Option<u64>,
 }
 
 enum Job {
@@ -443,6 +450,7 @@ impl HwTest {
         let results = lock(&self.results);
         HwTestStatus {
             tested: results.checked(),
+            tested_at_ms: results.checked_at_ms(),
             stale: results.is_stale(hw),
             ..lock(&self.status).clone()
         }
@@ -535,6 +543,9 @@ pub fn start(app: &Arc<App>, allow_probe_download: bool) {
             return;
         }
         status.running = true;
+        status.started_at_ms = Some(unix_ms());
+        status.download_done = 0;
+        status.download_total = 0;
     }
     app.hwtest.push(Job::FullTest {
         allow_probe_download,
@@ -622,6 +633,12 @@ fn clips(app: &App) -> Result<&[Clip], String> {
         })
         .as_deref()
         .map_err(Clone::clone)
+}
+
+fn unix_ms() -> u64 {
+    std::time::SystemTime::now()
+        .duration_since(std::time::UNIX_EPOCH)
+        .map_or(0, |d| d.as_millis() as u64)
 }
 
 fn set_step(app: &App, step: Option<HwStep>, done: usize, total: usize) {
@@ -727,12 +744,29 @@ fn full_test(app: &Arc<App>, allow_probe_download: bool) {
             .iter()
             .filter(|p| !app.store.is_installed(p))
             .collect();
+        let total: u64 = missing.iter().map(|p| p.total_size()).sum();
+        let mut before = 0u64;
+        {
+            let mut s = lock(&app.hwtest.status);
+            s.download_done = 0;
+            s.download_total = total;
+        }
         for (i, p) in missing.iter().enumerate() {
             if cancelled(app) {
                 break;
             }
             set_step(app, Some(HwStep::DownloadingProbes), i, missing.len());
-            if let Err(e) = aural_models::download(p, &app.store, &app.hwtest.cancel, &mut |_| {}) {
+            let mut last = std::time::Instant::now();
+            let mut progress = |d: aural_models::Progress| {
+                lock(&app.hwtest.status).download_done = before + d.downloaded;
+                if last.elapsed().as_millis() >= 250 {
+                    last = std::time::Instant::now();
+                    let _ = app.handle.emit_to("main", "hwtest-progress", status(app));
+                }
+            };
+            let result = aural_models::download(p, &app.store, &app.hwtest.cancel, &mut progress);
+            before += p.total_size();
+            if let Err(e) = result {
                 if !matches!(e, aural_models::DownloadError::Cancelled) {
                     app.set_notice(
                         "Aural couldn't download its small test models, so it can only compare models you download. Check your internet connection and try again.",
@@ -1041,7 +1075,12 @@ mod tests {
         assert!(e
             .results
             .iter()
-            .any(|r| r.variant == "moonshine-base-int8@cpu" && !r.measured));
+            .any(|r| r.variant == "moonshine-streaming-small@cpu" && !r.measured));
+        // Retired models are neither estimated nor labelled.
+        let c = Catalog::builtin();
+        for r in &e.results {
+            assert!(!c.variant(&r.variant).unwrap().0.retired, "{}", r.variant);
+        }
         // Measured beats the (equally accurate, slightly faster) Parakeet v3 estimate.
         assert!(
             e.labels[PK_CPU].contains(&Label::Recommended),
@@ -1296,6 +1335,8 @@ mod tests {
         assert!(!store.checked());
         TestRun::default().commit_if_complete(&mut store, &laptop(false), true);
         assert!(store.checked());
+        // "Tested on <date>" on the result card.
+        assert!(store.checked_at_ms().is_some_and(|t| t > 1_700_000_000_000));
         // A measurement after a download alone is not a check.
         let mut other = ResultsStore::load(&dir.path().join("other.json")).unwrap();
         other.adopt(&laptop(false));

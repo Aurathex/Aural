@@ -126,6 +126,8 @@ pub struct ModelStatus {
     pub variants: Vec<String>,
     pub runtime: Runtime,
     pub precision: String,
+    /// No longer offered; shown only because it is installed.
+    pub retired: bool,
 }
 
 /// The variant to use (`<model>@<backend>`): the chosen one if its model is installed
@@ -185,8 +187,10 @@ pub fn statuses(
     catalog
         .models
         .iter()
-        // Test models are for the hardware test only.
-        .filter(|m| !m.probe)
+        // Test models are for the hardware test only; retired ones only when installed.
+        .filter(|m| {
+            !m.probe && (!m.retired || store.is_installed(m) || downloading.contains_key(&m.id))
+        })
         .map(|m| {
             let installed = store.is_installed(m);
             let state = if let Some(&(downloaded, total)) = downloading.get(&m.id) {
@@ -214,6 +218,7 @@ pub fn statuses(
                 variants: m.variants.iter().map(|v| m.variant_id(v.backend)).collect(),
                 runtime: m.runtime,
                 precision: m.precision.clone(),
+                retired: m.retired,
             }
         })
         .collect()
@@ -507,6 +512,39 @@ mod tests {
         }
     }
 
+    /// Retired models stay usable for people who have them, but are not offered.
+    #[test]
+    fn retired_models_are_listed_only_when_installed_and_say_so() {
+        let root = tempfile::tempdir().unwrap();
+        let store = ModelStore::new(root.path());
+        let c = Catalog::builtin();
+        let base = c.get("whisper-base.en-q8").unwrap();
+        assert!(base.retired);
+        let st = statuses(&c, &store, None, &HashMap::new(), &HW);
+        assert!(st.iter().all(|s| s.id != base.id), "offered for download");
+        fake_install(&store, base);
+        let st = statuses(&c, &store, Some(&base.id), &HashMap::new(), &HW);
+        let s = st
+            .iter()
+            .find(|s| s.id == base.id)
+            .expect("installed retired model listed");
+        assert!(s.retired);
+        assert_eq!(s.state, ModelState::Active);
+        assert!(!s.recommended);
+    }
+
+    #[test]
+    fn a_selected_retired_model_keeps_working() {
+        let root = tempfile::tempdir().unwrap();
+        let store = ModelStore::new(root.path());
+        let c = Catalog::builtin();
+        fake_install(&store, c.get("whisper-small.en-q8").unwrap());
+        assert_eq!(
+            usable_variant(&c, &store, Some("whisper-small.en-q8@cpu"), &HW).as_deref(),
+            Some("whisper-small.en-q8@cpu")
+        );
+    }
+
     #[test]
     fn active_model_that_is_missing_is_reported_available_not_active() {
         let root = tempfile::tempdir().unwrap();
@@ -514,11 +552,14 @@ mod tests {
         let st = statuses(
             &catalog(),
             &store,
-            Some("whisper-base.en-q8"),
+            Some("whisper-large-v3-turbo-q5"),
             &HashMap::new(),
             &HW,
         );
-        let s = st.iter().find(|s| s.id == "whisper-base.en-q8").unwrap();
+        let s = st
+            .iter()
+            .find(|s| s.id == "whisper-large-v3-turbo-q5")
+            .unwrap();
         assert_eq!(s.state, ModelState::Available);
     }
 }

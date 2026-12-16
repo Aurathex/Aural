@@ -40,6 +40,10 @@ pub struct ModelEntry {
     pub streaming: bool,
     /// Used only by the hardware test to calibrate this PC; hidden from the Models page.
     pub probe: bool,
+    /// No longer offered (a better model covers it). Kept so existing installs still
+    /// resolve and keep working; listed only when installed, under "Retired".
+    #[serde(default, skip_serializing_if = "std::ops::Not::not")]
+    pub retired: bool,
     pub description: String,
     pub languages: Vec<String>,
     pub license: ModelLicense,
@@ -271,6 +275,30 @@ mod tests {
         )
     }
     const SHA: &str = "a4d4a0768075e13cfd7e19df3ae2dbc4a68d37d36a7dad45e8410c9a34f8c87e";
+
+    /// The 0.3.5 line-up: weaker or duplicate models are retired, never deleted, so
+    /// existing installs still resolve. Test models stay (hidden) for the PC check.
+    #[test]
+    fn the_retired_models_are_kept_in_the_catalog() {
+        let c = Catalog::builtin();
+        let retired: Vec<&str> = c
+            .models
+            .iter()
+            .filter(|m| m.retired)
+            .map(|m| m.id.as_str())
+            .collect();
+        assert_eq!(
+            retired,
+            [
+                "moonshine-base-int8",
+                "moonshine-streaming-tiny",
+                "whisper-distil-large-v3.5",
+                "whisper-small.en-q8",
+                "whisper-base.en-q8",
+            ]
+        );
+        assert!(c.models.iter().all(|m| !(m.retired && m.probe)));
+    }
 
     #[test]
     fn builtin_catalog_is_v2_and_valid() {
