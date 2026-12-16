@@ -250,7 +250,10 @@ mod tests {
         assert_eq!(model.total_size(), 1_994_857_346);
         assert_eq!(model.variants.len(), 1);
         assert_eq!(model.variants[0].backend, Backend::Cpu);
-        assert!(model.variants[0].reference.is_none());
+        // Measured on the reference PC for 0.3.5 (docs/benchmarks/2026-12-v0.3.5.md).
+        let reference = model.variants[0].reference.as_ref().unwrap();
+        assert_eq!(reference.wer, 0.0114);
+        assert_eq!(reference.p50_ms, 3_081);
         assert!(model.files.iter().all(|f| f
             .url
             .contains("/resolve/2c870f89692c61348481884eb6e1222ec3ba25c9/")));
