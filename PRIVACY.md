@@ -46,8 +46,16 @@ Writing page (about 793 MB), or agree to the PC check's two small test models (a
 75 MB). Aural then fetches the model
 files from Hugging Face (`huggingface.co` and its download CDN) over HTTPS, at fixed,
 versioned addresses, and checks each file's SHA-256 before using it. The model
-catalogue is built into the app, so Aural never "checks in" on its own. There is no
-automatic update check.
+catalogue is built into the app.
+
+**New-version check (only if you say yes).** The first time you open Aural 0.3.5 it asks
+whether to tell you about new versions; you can change the answer in General. If yes,
+once a day Aural asks GitHub's public API for the latest release
+(`api.github.com/repos/Aurathex/Aural/releases/latest`) with a generic `User-Agent:
+Aural`, no cookies and no identifiers, and compares the version number on your PC. GitHub
+sees an ordinary request from your IP address, as for any web page. Aural never
+downloads or installs an update itself: **Download** opens the releases page in your
+browser.
 
 The settings window is a web view with no network access of its own (its content
 security policy only allows talking to Aural itself).

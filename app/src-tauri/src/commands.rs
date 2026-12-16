@@ -306,6 +306,39 @@ pub fn open_data_folder(app: State<'_, Arc<App>>) {
     crate::shell::open(&app.paths.data_dir.display().to_string());
 }
 
+/// The one-time question and the General toggle: check GitHub for new versions.
+#[tauri::command]
+pub fn set_update_notify(app: State<'_, Arc<App>>, on: bool) -> Res<AppStateDto> {
+    let mut s = app.settings();
+    s.updates.notify = Some(on);
+    app.save_settings(s).map_err(err)?;
+    if on {
+        let app2 = Arc::clone(&app);
+        std::thread::spawn(move || crate::update_check::check_now(&app2, true));
+    } else {
+        *lock(&app.update) = None;
+        crate::tray::show_update(&app);
+    }
+    app.broadcast();
+    Ok(app.snapshot())
+}
+
+#[tauri::command]
+pub fn skip_update(app: State<'_, Arc<App>>) -> Res<AppStateDto> {
+    if let Some(a) = lock(&app.update).take() {
+        let mut s = app.settings();
+        s.updates.skipped = Some(a.version);
+        app.save_settings(s).map_err(err)?;
+    }
+    crate::tray::show_update(&app);
+    Ok(app.snapshot())
+}
+
+#[tauri::command]
+pub fn open_releases() {
+    crate::shell::open(crate::update_check::RELEASES_PAGE);
+}
+
 #[tauri::command]
 pub fn open_log_folder(app: State<'_, Arc<App>>) {
     let dir = app.paths.logs_dir();

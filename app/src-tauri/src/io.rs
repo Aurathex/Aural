@@ -131,7 +131,12 @@ fn capture_error(e: CaptureError) -> ErrorCode {
 
 impl DictationIo for AppIo {
     fn engine_ready(&self) -> bool {
-        self.app.engine.is_ready()
+        // Asleep after a while unused: wake it now; it loads while you speak.
+        if self.app.engine.begin_wake() {
+            aural_core::diag::event("engine_wake", &[]);
+            self.app.reload_engine();
+        }
+        self.app.engine.usable()
     }
 
     fn start_capture(&mut self) -> Result<(), ErrorCode> {

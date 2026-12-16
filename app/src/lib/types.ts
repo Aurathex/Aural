@@ -21,6 +21,8 @@ export interface Settings {
   };
   apps: AppProfile[];
   history: { enabled: boolean; keep_days: number; stats: boolean };
+  /** notify null: the one-time question has not been answered yet. */
+  updates: { notify: boolean | null; last_check: number | null; skipped: string | null };
 }
 
 export type CleanupMode = "off" | "light" | "ai";
@@ -145,7 +147,9 @@ export type EngineStatus =
   | { state: "no_model" }
   | { state: "loading"; model: string }
   | { state: "ready"; model: string; label: string; backend: string }
-  | { state: "error"; model: string; message: string };
+  | { state: "error"; model: string; message: string }
+  /** Freed after a while unused; loads again while you speak. */
+  | { state: "sleeping"; model: string };
 
 export interface AppState {
   version: string;
@@ -170,6 +174,8 @@ export interface AppState {
   recent_apps: string[];
   history_count: number;
   touchup: TouchupPreview;
+  /** A newer Aural release found by the opt-in update check. */
+  update: { version: string; summary: string } | null;
 }
 
 export type Verdict =

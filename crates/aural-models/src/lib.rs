@@ -15,7 +15,7 @@ pub mod text;
 
 pub use aural_stt_protocol::bench::{Stability, VariantResult};
 pub use catalog::{Catalog, ModelEntry, ModelFile};
-pub use download::{download, download_with, DownloadError, DownloadOptions, Progress};
+pub use download::{download, download_with, get_text, DownloadError, DownloadOptions, Progress};
 pub use estimate::{estimate, Calibration};
 pub use labels::{labels, Label, Reason};
 pub use recommend::{compatible, recommend, HardwareProfile};

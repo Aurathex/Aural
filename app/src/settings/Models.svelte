@@ -32,6 +32,32 @@
     return m ? { variant: `${m.id}@cpu`, name: m.name } : null;
   });
 
+  const idleChoices = [
+    { minutes: 0, label: "Never" },
+    { minutes: 5, label: "After 5 minutes" },
+    { minutes: 10, label: "After 10 minutes" },
+    { minutes: 30, label: "After 30 minutes" },
+    { minutes: 60, label: "After 1 hour" },
+  ];
+  // How long the model in use takes to load again, as measured by the PC check.
+  const reloadSeconds = $derived.by(() => {
+    const v = app.settings.stt.active_variant;
+    const r = v ? app.results.find((x) => x.variant === v) : undefined;
+    return r && r.load_ms > 0 ? Math.max(1, Math.round(r.load_ms / 1000)) : null;
+  });
+
+  async function setIdle(minutes: number) {
+    error = null;
+    try {
+      const next = await call<AppState | undefined>("save_settings", {
+        settings: { ...app.settings, stt: { ...app.settings.stt, idle_unload_minutes: minutes } },
+      });
+      if (next) update(next);
+    } catch (e) {
+      error = String(e);
+    }
+  }
+
   async function switchTo(variant: string) {
     error = null;
     busy = variant;
@@ -54,6 +80,7 @@
       : "";
     if (e.state === "ready") return `Ready · ${a.models.find((m) => m.id === e.model)?.name ?? e.label} ${where}`;
     if (e.state === "loading") return "Getting the model ready…";
+    if (e.state === "sleeping") return `Resting to save memory · ${a.models.find((m) => m.id === e.model)?.name ?? e.model} loads again when you dictate`;
     if (e.state === "error") return "The model couldn't start. Choose another one below, or check your PC again.";
     return "No model yet. Download one to start dictating.";
   }
@@ -86,6 +113,19 @@
       <ModelRow {m} {app} {busy} {act} />
     {/each}
   </div>
+
+  <section class="idle" aria-labelledby="idle-title">
+    <div class="text">
+      <h2 id="idle-title">Free memory when not dictating</h2>
+      <p class="muted">
+        The speech model rests after this long without dictation and loads again when you press the hotkey, while you speak{#if reloadSeconds}
+          (about {reloadSeconds} s on this PC){/if}.
+      </p>
+    </div>
+    <select class="field" aria-label="Free memory when not dictating" value={app.settings.stt.idle_unload_minutes} onchange={(e) => setIdle(Number(e.currentTarget.value))}>
+      {#each idleChoices as c (c.minutes)}<option value={c.minutes}>{c.label}</option>{/each}
+    </select>
+  </section>
 
   {#if retired.length}
     <section class="retired" aria-labelledby="retired-title">
@@ -137,6 +177,10 @@
   .dot.busy { border-color: var(--ink); animation: pulse 1s ease-in-out infinite; }
   @keyframes pulse { 50% { opacity: 0.3; } }
   .foot { margin-top: 16px; font-size: 12px; }
+  .idle { display: flex; gap: 16px; align-items: center; justify-content: space-between; margin-top: 24px; padding: 12px 14px; border: 1px solid var(--line); border-radius: var(--radius); }
+  .idle h2 { font-size: 14px; font-weight: 600; margin: 0 0 4px; }
+  .idle p { margin: 0; font-size: 12.5px; }
+  .idle select { flex: none; }
   .retired { margin-top: 24px; }
   .retired h2 { font-size: 14px; font-weight: 600; margin: 0 0 4px; }
   .retired ul { list-style: none; margin: 10px 0 0; padding: 0; border: 1px solid var(--line); border-radius: var(--radius); }

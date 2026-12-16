@@ -75,6 +75,7 @@
     save({ ...app.settings, ui: { ...app.settings.ui, pill_position } });
   const setLive = () =>
     save({ ...app.settings, live: { enabled: !app.settings.live.enabled } });
+  const setUpdates = () => call("set_update_notify", { on: app.settings.updates.notify !== true });
   const setSounds = () =>
     save({ ...app.settings, ui: { ...app.settings.ui, sounds: !app.settings.ui.sounds } });
 
@@ -185,6 +186,21 @@
             aria-checked={app.settings.startup.launch_at_login}
             aria-label="Start Aural with Windows"
             onclick={setAutostart}
+          ></button>
+        </div>
+      </div>
+      <div class="row">
+        <div class="text">
+          <div class="title">Tell me about new versions</div>
+          <div class="desc">Checks GitHub once a day and shows it in the tray and on About. Nothing about you is sent, and nothing installs by itself.</div>
+        </div>
+        <div class="control">
+          <button
+            class="switch"
+            role="switch"
+            aria-checked={app.settings.updates.notify === true}
+            aria-label="Tell me about new versions"
+            onclick={setUpdates}
           ></button>
         </div>
       </div>

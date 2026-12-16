@@ -41,6 +41,7 @@ const settings: Settings = {
   text: { touchup: true, cleanup: "light", dictionary: true, ai_model: null, ai_reword_words: false, ai_reword_numbers: false },
   apps: [{ app: "windowsterminal.exe", cleanup: "off", dictionary: null, live: null, history: null }],
   history: { enabled: true, keep_days: 30, stats: true },
+  updates: { notify: params.has("ask-updates") ? null : true, last_check: null, skipped: null },
 };
 
 function model(
@@ -229,6 +230,7 @@ const state: AppState = {
   text_engine: { state: "off" },
   recent_apps: ["slack.exe", "outlook.exe", "code.exe", "windowsterminal.exe"],
   history_count: 3,
+  update: null,
   touchup: { id: 0, phase: "", original: "", target: "", suggestion: "", error: null },
 };
 
@@ -320,6 +322,18 @@ export const demo = {
     const args = raw === undefined ? undefined : (JSON.parse(JSON.stringify(raw)) as Record<string, unknown>);
     switch (cmd) {
       case "get_state":
+      case "set_update_notify":
+        state.settings.updates.notify = Boolean(args?.on);
+        state.update = args?.on ? { version: "0.3.6", summary: "Demo: a newer version with smaller fixes." } : null;
+        emit("state-changed", structuredClone(state));
+        return structuredClone(state) as T;
+      case "skip_update":
+        if (state.update) state.settings.updates.skipped = state.update.version;
+        state.update = null;
+        emit("state-changed", structuredClone(state));
+        return structuredClone(state) as T;
+      case "open_releases":
+        return undefined as T;
       case "dismiss_notice":
         return structuredClone(state) as T;
       case "check_hotkey": {

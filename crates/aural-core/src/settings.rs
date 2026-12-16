@@ -20,6 +20,19 @@ pub struct Settings {
     pub text: TextSettings,
     pub apps: Vec<AppProfile>,
     pub history: HistorySettings,
+    pub updates: UpdateSettings,
+}
+
+/// The opt-in new-version check (asked once; changeable in General).
+#[derive(Debug, Clone, Default, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(default)]
+pub struct UpdateSettings {
+    /// `None`: not asked yet. `Some(true)`: check GitHub once a day.
+    pub notify: Option<bool>,
+    /// Unix seconds of the last check.
+    pub last_check: Option<u64>,
+    /// A version the user chose to skip, e.g. "0.4.0".
+    pub skipped: Option<String>,
 }
 
 impl Default for Settings {
@@ -35,6 +48,7 @@ impl Default for Settings {
             text: TextSettings::default(),
             apps: Vec::new(),
             history: HistorySettings::default(),
+            updates: UpdateSettings::default(),
         }
     }
 }

@@ -14,6 +14,7 @@ pub mod text;
 pub mod text_engine;
 pub mod touchup;
 pub mod tray;
+pub mod update_check;
 
 use crate::dictation::{Dictation, Input};
 use crate::state::{lock, App, Control};
@@ -109,6 +110,8 @@ fn start(handle: &tauri::AppHandle) -> anyhow::Result<()> {
         mic_test: Mutex::new(None),
         last_transcript: Mutex::new(None),
         tray_paste: Mutex::new(None),
+        tray_update: Mutex::new(None),
+        update: Mutex::new(None),
         pill_hidden: AtomicBool::new(true),
         hwtest: hwtest::HwTest::new(results),
         words: Mutex::new(aural_text::Words::load(&paths_words).unwrap_or_default()),
@@ -195,12 +198,33 @@ fn start(handle: &tauri::AppHandle) -> anyhow::Result<()> {
     app.reload_engine();
     text::reload_text_engine(&app);
     hwtest::spawn_runner(&app);
+    update_check::spawn(&app);
+    spawn_idle_unloader(&app);
 
     let autostarted = std::env::args().any(|a| a == "--autostart");
     if !autostarted {
         tray::show_settings(handle);
     }
     Ok(())
+}
+
+/// Frees the speech model's memory after the chosen idle time (Models page); the
+/// next hotkey press loads it again while you speak.
+fn spawn_idle_unloader(app: &Arc<state::App>) {
+    let app = app.clone();
+    let _ = std::thread::Builder::new()
+        .name("aural-idle".into())
+        .spawn(move || loop {
+            std::thread::sleep(std::time::Duration::from_secs(30));
+            let minutes = app.settings().stt.idle_unload_minutes;
+            let in_use = !app.pill_hidden.load(std::sync::atomic::Ordering::SeqCst);
+            if aural_core::settings::should_unload_idle(app.engine.idle_secs(), minutes, in_use)
+                && app.engine.sleep()
+            {
+                aural_core::diag::event("engine_sleep", &[("idle_min", &minutes)]);
+                app.broadcast();
+            }
+        });
 }
 
 pub fn run() {
@@ -254,6 +278,9 @@ pub fn run() {
             commands::open_mic_privacy,
             commands::open_data_folder,
             commands::open_log_folder,
+            commands::set_update_notify,
+            commands::skip_update,
+            commands::open_releases,
             commands::delete_aural,
             commands::set_dictionary,
             commands::accept_suggestion,

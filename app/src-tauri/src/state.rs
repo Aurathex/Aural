@@ -40,6 +40,9 @@ pub struct App {
     pub mic_test: Mutex<Option<CaptureHandle>>,
     pub last_transcript: Mutex<Option<String>>,
     pub tray_paste: Mutex<Option<MenuItem<Wry>>>,
+    pub tray_update: Mutex<Option<MenuItem<Wry>>>,
+    /// A newer release found by the opt-in update check.
+    pub update: Mutex<Option<crate::update_check::Available>>,
     /// Latest pill state, so a delayed hide never hides a newer session.
     pub pill_hidden: AtomicBool,
     pub hwtest: HwTest,
@@ -81,6 +84,8 @@ pub struct AppStateDto {
     pub recent_apps: Vec<String>,
     pub history_count: usize,
     pub touchup: crate::touchup::Preview,
+    /// A newer Aural release, when the update check is on and found one.
+    pub update: Option<crate::update_check::Available>,
 }
 
 #[derive(Clone, Serialize)]
@@ -158,6 +163,7 @@ impl App {
             data_dir: self.paths.data_dir.display().to_string(),
             notice: lock(&self.notice).clone(),
             last_transcript_available: lock(&self.last_transcript).is_some(),
+            update: lock(&self.update).clone(),
             results: eval.results,
             labels: eval.labels,
             hardware_test: crate::hwtest::status(self),
