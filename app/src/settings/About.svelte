@@ -30,6 +30,10 @@
         <div class="text"><div class="title">Data folder</div><div class="desc num">{app.data_dir}</div></div>
         <div class="control"><button class="btn" onclick={() => call("open_data_folder")}>Open</button></div>
       </div>
+      <div class="row">
+        <div class="text"><div class="title">Diagnostic log</div><div class="desc">When the hotkey was pressed, what ended each dictation, and errors. Never audio or what you said. Stays on this PC; attach it to a bug report yourself if you like.</div></div>
+        <div class="control"><button class="btn" onclick={() => call("open_log_folder")}>Open log folder</button></div>
+      </div>
     </div>
   </section>
 

@@ -5,7 +5,7 @@
 
 use crate::chord::{Chord, ChordMatcher, HotkeyEvent};
 use anyhow::{bail, Result};
-use std::sync::atomic::{AtomicIsize, AtomicU64, Ordering};
+use std::sync::atomic::{AtomicIsize, AtomicU16, AtomicU64, Ordering};
 use std::sync::mpsc::Sender;
 use std::sync::{Mutex, OnceLock};
 use windows::core::w;
@@ -45,6 +45,14 @@ const MASK_VK: u16 = 0xE8;
 static CURRENT_HOOK: AtomicIsize = AtomicIsize::new(0);
 /// Keyboard events the hook callback has seen.
 static HOOK_KEYS: AtomicU64 = AtomicU64::new(0);
+/// The key that cancelled the last dictation, for the diagnostic log.
+static LAST_CANCEL_VK: AtomicU16 = AtomicU16::new(0);
+
+/// Virtual-key code of the key that most recently cancelled a dictation (0: none).
+pub fn last_cancel_key() -> u16 {
+    LAST_CANCEL_VK.load(Ordering::Relaxed)
+}
+
 /// Keyboard events Raw Input has seen; Windows delivers these even when it has
 /// silently removed the hook.
 static RAW_KEYS: AtomicU64 = AtomicU64::new(0);
@@ -188,6 +196,9 @@ unsafe extern "system" fn hook_proc(code: i32, wparam: WPARAM, lparam: LPARAM) -
                         &physically_down,
                     );
                     if let Some(ev) = out.event {
+                        if ev == HotkeyEvent::Cancel {
+                            LAST_CANCEL_VK.store(kb.vkCode as u16, Ordering::Relaxed);
+                        }
                         if ev == HotkeyEvent::Down && s.matcher.chord().needs_mask_key() {
                             // Win/Alt are still held: a mask key now stops their
                             // release from opening Start or a menu bar.

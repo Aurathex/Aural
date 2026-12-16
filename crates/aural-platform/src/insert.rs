@@ -175,6 +175,46 @@ pub fn plan_with_paste(
     }
 }
 
+/// One app asking for the delayed clipboard text (WM_RENDERFORMAT).
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub struct RenderRequest {
+    /// Process that opened the clipboard; 0 when it opened it without a window
+    /// (`OpenClipboard(NULL)`: Chromium, Electron, terminals and many frameworks).
+    pub reader_pid: u32,
+    /// Process that owns the window the text is meant for.
+    pub target_pid: u32,
+    /// The paste keys have been sent.
+    pub pressed: bool,
+    /// The target window still has focus.
+    pub target_foreground: bool,
+    /// Aural is leaving the text on the clipboard for the user to paste by hand.
+    pub recovering: bool,
+}
+
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub enum RenderDecision {
+    /// Give nothing: an unrelated app must not consume the text meant for the target.
+    Refuse,
+    /// Give the text, but it is not evidence that the target pasted it.
+    Render,
+    /// Give the text; this read is the target's paste.
+    Deliver,
+}
+
+/// Whether a request for the delayed text is answered, and whether it proves delivery.
+pub fn render_decision(r: RenderRequest) -> RenderDecision {
+    let target_read = r.reader_pid != 0 && r.reader_pid == r.target_pid;
+    // Anonymous readers after the paste keys, with the target still in front.
+    let anonymous_paste = r.reader_pid == 0 && r.pressed && r.target_foreground;
+    if target_read || anonymous_paste {
+        RenderDecision::Deliver
+    } else if r.reader_pid == 0 || r.recovering {
+        RenderDecision::Render
+    } else {
+        RenderDecision::Refuse
+    }
+}
+
 /// UTF-16 code units, as sent with KEYEVENTF_UNICODE (surrogate pairs included).
 pub fn utf16_units(text: &str) -> Vec<u16> {
     text.encode_utf16().collect()
@@ -744,6 +784,14 @@ mod win {
         static RENDERED: std::cell::Cell<bool> = const { std::cell::Cell::new(false) };
         static TARGET_PID: std::cell::Cell<u32> = const { std::cell::Cell::new(0) };
         static TARGET_READ: std::cell::Cell<bool> = const { std::cell::Cell::new(false) };
+        // The target's window (0: do not check focus) and whether the paste keys have
+        // been sent: an anonymous read counts as the paste only after the keys, with
+        // the target still in front.
+        static TARGET_HWND: std::cell::Cell<isize> = const { std::cell::Cell::new(0) };
+        static PRESSED: std::cell::Cell<bool> = const { std::cell::Cell::new(false) };
+        // An anonymous reader took the text before the paste keys. Later reads (the
+        // paste itself) no longer reach Aural, so there is nothing to wait for.
+        static EARLY_RENDER: std::cell::Cell<bool> = const { std::cell::Cell::new(false) };
         // Only cleanup permits unrelated readers to finish: at that point the
         // transcript is intentionally being retained for manual clipboard recovery.
         static RECOVERING: std::cell::Cell<bool> = const { std::cell::Cell::new(false) };
@@ -793,11 +841,22 @@ mod win {
                     if let Some(reader) = reader {
                         unsafe { GetWindowThreadProcessId(reader, Some(&mut pid)) };
                     }
-                    let intended = TARGET_PID.with(|p| p.get()) == pid && pid != 0;
-                    if intended || pid == 0 || RECOVERING.with(|r| r.get()) {
+                    let target_hwnd = TARGET_HWND.with(|h| h.get());
+                    let pressed = PRESSED.with(|p| p.get());
+                    let decision = render_decision(RenderRequest {
+                        reader_pid: pid,
+                        target_pid: TARGET_PID.with(|p| p.get()),
+                        pressed,
+                        target_foreground: target_hwnd == 0 || foreground_window() == target_hwnd,
+                        recovering: RECOVERING.with(|r| r.get()),
+                    });
+                    if decision != RenderDecision::Refuse {
                         render_pending();
-                        if intended && RENDERED.with(|r| r.get()) {
+                        let rendered = RENDERED.with(|r| r.get());
+                        if decision == RenderDecision::Deliver && rendered {
                             TARGET_READ.with(|r| r.set(true));
+                        } else if rendered && !pressed {
+                            EARLY_RENDER.with(|r| r.set(true));
                         }
                     }
                 }
@@ -926,19 +985,27 @@ mod win {
     ) -> Result<PasteResult> {
         // Compatibility helper for clipboard integrations in this process.
         let pid = unsafe { windows::Win32::System::Threading::GetCurrentProcessId() };
-        paste_for_process(text, previous, press, timeout, pid)
+        paste_for_process(text, previous, press, timeout, pid, 0, &mut || {})
     }
 
+    /// `target_hwnd`: the window the text is for (0: do not check focus).
+    /// `on_read` runs the moment the target has read the text, before the clipboard
+    /// is restored, so the caller can report delivery without waiting for cleanup.
     fn paste_for_process(
         text: &str,
         previous: &ClipboardSnapshot,
         press: &mut dyn FnMut() -> Result<()>,
         timeout: Duration,
         target_pid: u32,
+        target_hwnd: isize,
+        on_read: &mut dyn FnMut(),
     ) -> Result<PasteResult> {
         let owner = OwnerWindow::create()?;
         PENDING_OWNER.with(|pending| pending.set(owner.0 .0 as isize));
         TARGET_PID.with(|p| p.set(target_pid));
+        TARGET_HWND.with(|h| h.set(target_hwnd));
+        PRESSED.with(|p| p.set(false));
+        EARLY_RENDER.with(|r| r.set(false));
         TARGET_READ.with(|r| r.set(false));
         RECOVERING.with(|r| r.set(false));
         let wide: Vec<u16> = text.encode_utf16().chain(Some(0)).collect();
@@ -970,6 +1037,9 @@ mod win {
                 }
             }
         }
+        // Answer readers that asked before the paste keys (clipboard watchers), so an
+        // anonymous one is never mistaken for the paste.
+        owner.pump();
         if let Err(error) = press() {
             RECOVERING.with(|r| r.set(true));
             let _g = owner.open_clipboard()?;
@@ -979,14 +1049,19 @@ mod win {
             PENDING.with(|p| p.borrow_mut().take());
             return Err(error);
         }
+        PRESSED.with(|p| p.set(true));
         let pressed = Instant::now();
         let deadline = pressed + timeout;
-        while !TARGET_READ.with(|r| r.get()) && owner.owns_clipboard() && Instant::now() < deadline
-        {
+        let read = || TARGET_READ.with(|r| r.get());
+        // Already rendered before the keys: the paste will not reach Aural, so hold
+        // the text for the paste and stop waiting.
+        let unobservable = || EARLY_RENDER.with(|r| r.get()) && pressed.elapsed() >= PASTE_HOLD;
+        while !read() && !unobservable() && owner.owns_clipboard() && Instant::now() < deadline {
             owner.pump();
             std::thread::sleep(Duration::from_millis(5));
         }
-        if TARGET_READ.with(|r| r.get()) {
+        if read() {
+            on_read();
             // The first read is not necessarily the paste: Chromium browsers read new
             // clipboard text as soon as it appears, and once rendered later reads don't
             // reach us. Keep the text on the clipboard long enough for the real paste.
@@ -1550,6 +1625,7 @@ mod win {
         release_hwnd: isize,
         paste: Option<PasteChord>,
     ) -> std::result::Result<InsertOutcome, InsertError> {
+        let mut gate = PasteGate::acquire();
         let recovery_sequence = unsafe { GetClipboardSequenceNumber() };
         let target = foreground_target();
         let snapshot = snapshot_clipboard().unwrap_or(ClipboardSnapshot {
@@ -1582,30 +1658,9 @@ mod win {
                     Ok(InsertOutcome::Inserted)
                 }
                 Strategy::Paste(chord) => {
-                    let mut press = || -> Result<()> {
-                        release_modifiers()?;
-                        if foreground_window() != release_hwnd {
-                            bail!("focus changed before paste");
-                        }
-                        send(&paste_inputs(chord))
-                    };
-                    // Restore happens only after the target has actually read the text.
-                    let mut pid = 0;
-                    unsafe {
-                        GetWindowThreadProcessId(HWND(release_hwnd as *mut _), Some(&mut pid))
-                    };
-                    match paste_for_process(&text, &snapshot, &mut press, PASTE_TIMEOUT, pid)? {
-                        PasteResult::Read => Ok(InsertOutcome::Inserted),
-                        PasteResult::Unconfirmed => Ok(InsertOutcome::PasteSent),
-                        PasteResult::Ignored => {
-                            if read_clipboard_text().as_deref() == Some(text.as_str()) {
-                                Ok(InsertOutcome::CopiedOnly(Reason::PasteIgnored))
-                            } else {
-                                // The user's newer copy won; recovery remains in Aural.
-                                Ok(InsertOutcome::PasteSent)
-                            }
-                        }
-                    }
+                    // From here the paste thread releases the gate when it is done.
+                    gate.hand_off();
+                    paste_in_background(text.clone(), snapshot, chord, release_hwnd)
                 }
             }
         })();
@@ -1613,6 +1668,119 @@ mod win {
             error.recovery_sequence = recovery_sequence;
             error
         })
+    }
+
+    /// A paste whose clipboard restore is still running on its own thread. The next
+    /// insertion waits for it, so it never snapshots Aural's own text or races the
+    /// restore.
+    static PASTE_BUSY: (std::sync::Mutex<bool>, std::sync::Condvar) =
+        (std::sync::Mutex::new(false), std::sync::Condvar::new());
+
+    fn wait_for_previous_paste() {
+        let (lock, cvar) = &PASTE_BUSY;
+        let mut busy = lock.lock().unwrap_or_else(|p| p.into_inner());
+        // Bounded: a restore never takes longer than the paste timeout plus cleanup.
+        let deadline = Instant::now() + PASTE_TIMEOUT + Duration::from_secs(2);
+        while *busy {
+            let left = deadline.saturating_duration_since(Instant::now());
+            if left.is_zero() {
+                break;
+            }
+            busy = cvar
+                .wait_timeout(busy, left)
+                .unwrap_or_else(|p| p.into_inner())
+                .0;
+        }
+        *busy = true;
+    }
+
+    fn paste_finished() {
+        let (lock, cvar) = &PASTE_BUSY;
+        *lock.lock().unwrap_or_else(|p| p.into_inner()) = false;
+        cvar.notify_all();
+    }
+
+    /// Held for one insertion; released on drop unless handed to the paste thread.
+    struct PasteGate {
+        held: bool,
+    }
+
+    impl PasteGate {
+        fn acquire() -> Self {
+            wait_for_previous_paste();
+            Self { held: true }
+        }
+
+        fn hand_off(&mut self) {
+            self.held = false;
+        }
+    }
+
+    impl Drop for PasteGate {
+        fn drop(&mut self) {
+            if self.held {
+                paste_finished();
+            }
+        }
+    }
+
+    /// Paste on a worker thread and return as soon as the target has read the text
+    /// (or the paste is known to have failed). Putting the old clipboard back happens
+    /// after, so the pill is not held up by cleanup.
+    fn paste_in_background(
+        text: String,
+        snapshot: ClipboardSnapshot,
+        chord: PasteChord,
+        release_hwnd: isize,
+    ) -> Result<InsertOutcome> {
+        let mut pid = 0;
+        unsafe { GetWindowThreadProcessId(HWND(release_hwnd as *mut _), Some(&mut pid)) };
+        let (tx, rx) = std::sync::mpsc::channel::<Result<InsertOutcome>>();
+        let worker = std::thread::Builder::new()
+            .name("aural-paste".into())
+            .spawn(move || {
+                let mut press = || -> Result<()> {
+                    release_modifiers()?;
+                    if foreground_window() != release_hwnd {
+                        bail!("focus changed before paste");
+                    }
+                    send(&paste_inputs(chord))
+                };
+                let early = tx.clone();
+                let mut on_read = move || {
+                    let _ = early.send(Ok(InsertOutcome::Inserted));
+                };
+                let result = paste_for_process(
+                    &text,
+                    &snapshot,
+                    &mut press,
+                    PASTE_TIMEOUT,
+                    pid,
+                    release_hwnd,
+                    &mut on_read,
+                )
+                .map(|r| match r {
+                    PasteResult::Read => InsertOutcome::Inserted,
+                    PasteResult::Unconfirmed => InsertOutcome::PasteSent,
+                    PasteResult::Ignored => {
+                        if read_clipboard_text().as_deref() == Some(text.as_str()) {
+                            InsertOutcome::CopiedOnly(Reason::PasteIgnored)
+                        } else {
+                            // The user's newer copy won; recovery remains in Aural.
+                            InsertOutcome::PasteSent
+                        }
+                    }
+                });
+                // Ignored when `on_read` already reported delivery.
+                let _ = tx.send(result);
+                paste_finished();
+            });
+        if let Err(e) = worker {
+            paste_finished();
+            return Err(e.into());
+        }
+        rx.recv()
+            .unwrap_or_else(|_| Err(anyhow::anyhow!("the paste thread stopped")))
     }
 }
 
@@ -1844,6 +2012,54 @@ mod tests {
         assert_eq!(p.apply("  hi there \n"), "hi there");
     }
 
+    fn reader(pid: u32, pressed: bool, foreground: bool) -> RenderDecision {
+        render_decision(RenderRequest {
+            reader_pid: pid,
+            target_pid: 7,
+            pressed,
+            target_foreground: foreground,
+            recovering: false,
+        })
+    }
+
+    #[test]
+    fn the_target_process_reading_counts_as_delivered() {
+        assert_eq!(reader(7, true, true), RenderDecision::Deliver);
+        // Chromium reads as soon as text appears; PASTE_HOLD covers the real paste.
+        assert_eq!(reader(7, false, true), RenderDecision::Deliver);
+    }
+
+    /// Chromium, Electron and terminals open the clipboard without a window, so the
+    /// reader's PID is unknown. After the paste keys, with the target still in front,
+    /// that read is the paste.
+    #[test]
+    fn an_anonymous_read_after_the_paste_keys_counts_as_delivered() {
+        assert_eq!(reader(0, true, true), RenderDecision::Deliver);
+    }
+
+    #[test]
+    fn an_anonymous_read_before_the_paste_keys_is_not_delivery() {
+        assert_eq!(reader(0, false, true), RenderDecision::Render);
+    }
+
+    #[test]
+    fn an_anonymous_read_after_focus_moved_is_not_delivery() {
+        assert_eq!(reader(0, true, false), RenderDecision::Render);
+    }
+
+    #[test]
+    fn an_unrelated_process_is_refused_unless_recovering() {
+        assert_eq!(reader(99, true, true), RenderDecision::Refuse);
+        let recovering = render_decision(RenderRequest {
+            reader_pid: 99,
+            target_pid: 7,
+            pressed: true,
+            target_foreground: true,
+            recovering: true,
+        });
+        assert_eq!(recovering, RenderDecision::Render);
+    }
+
     /// Real clipboard, no keyboard: a second thread plays the target app. The clipboard
     /// is global, so these run one at a time.
     #[cfg(windows)]
@@ -1918,6 +2134,76 @@ mod tests {
                 rx.recv_timeout(Duration::from_secs(2)).unwrap().as_deref(),
                 Some("dictated text"),
                 "the page pasted the old clipboard"
+            );
+            assert_eq!(read_clipboard_text().as_deref(), Some("previous clipboard"));
+        }
+
+        /// Reads like Chromium, Electron and terminals: `OpenClipboard(NULL)`, so
+        /// Windows cannot say which process is reading.
+        fn anonymous_read() -> Option<String> {
+            use windows::Win32::System::DataExchange::{
+                CloseClipboard, GetClipboardData, OpenClipboard,
+            };
+            use windows::Win32::System::Memory::{GlobalLock, GlobalUnlock};
+            let deadline = Instant::now() + Duration::from_secs(1);
+            unsafe {
+                while OpenClipboard(None).is_err() {
+                    if Instant::now() > deadline {
+                        return None;
+                    }
+                    std::thread::sleep(Duration::from_millis(5));
+                }
+                let text = GetClipboardData(13).ok().and_then(|h| {
+                    let p = GlobalLock(windows::Win32::Foundation::HGLOBAL(h.0)) as *const u16;
+                    if p.is_null() {
+                        return None;
+                    }
+                    let mut n = 0;
+                    while *p.add(n) != 0 {
+                        n += 1;
+                    }
+                    let s = String::from_utf16_lossy(std::slice::from_raw_parts(p, n));
+                    let _ = GlobalUnlock(windows::Win32::Foundation::HGLOBAL(h.0));
+                    Some(s)
+                });
+                let _ = CloseClipboard();
+                text
+            }
+        }
+
+        /// The bug behind "Check target input" with the text already typed: an app
+        /// that reads without a window was never counted as the paste, so Aural
+        /// waited the full timeout and reported the delivery as unconfirmed.
+        #[test]
+        fn an_anonymous_read_after_the_paste_keys_is_delivery() {
+            let _g = CLIPBOARD.lock().unwrap_or_else(|p| p.into_inner());
+            set_clipboard_text("previous clipboard", false).unwrap();
+            let (tx, rx) = mpsc::channel();
+            let mut press = move || -> anyhow::Result<()> {
+                let tx = tx.clone();
+                std::thread::spawn(move || {
+                    std::thread::sleep(Duration::from_millis(30));
+                    let _ = tx.send(anonymous_read());
+                });
+                Ok(())
+            };
+            let t0 = Instant::now();
+            let got = paste_and_restore(
+                "dictated text",
+                &ClipboardSnapshot::text("previous clipboard"),
+                &mut press,
+                Duration::from_secs(3),
+            )
+            .unwrap();
+            assert_eq!(got, PasteResult::Read);
+            assert!(
+                t0.elapsed() < Duration::from_secs(1),
+                "waited {:?}",
+                t0.elapsed()
+            );
+            assert_eq!(
+                rx.recv_timeout(Duration::from_secs(2)).unwrap().as_deref(),
+                Some("dictated text")
             );
             assert_eq!(read_clipboard_text().as_deref(), Some("previous clipboard"));
         }

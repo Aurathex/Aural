@@ -31,6 +31,8 @@ use tauri::{Emitter, Manager, WindowEvent};
 fn start(handle: &tauri::AppHandle) -> anyhow::Result<()> {
     let paths = AppPaths::from_env()?;
     paths.ensure()?;
+    aural_core::diag::init(paths.logs_dir());
+    aural_core::diag::event("start", &[("version", &env!("CARGO_PKG_VERSION"))]);
     let loaded = settings::load(&paths.settings_file())?;
     let mut s = loaded.settings;
     let mut notice = loaded.notice;
@@ -160,6 +162,22 @@ fn start(handle: &tauri::AppHandle) -> anyhow::Result<()> {
         .spawn(move || {
             while let Ok(event) = hk_rx.recv() {
                 let t_ms = epoch.elapsed().as_millis() as u64;
+                match event {
+                    aural_platform::chord::HotkeyEvent::Cancel => aural_core::diag::event(
+                        "hotkey_cancel",
+                        &[
+                            ("t_ms", &t_ms),
+                            (
+                                "key",
+                                &format!("{:#04x}", aural_platform::hook::last_cancel_key()),
+                            ),
+                        ],
+                    ),
+                    other => aural_core::diag::event(
+                        "hotkey",
+                        &[("t_ms", &t_ms), ("event", &format!("{other:?}"))],
+                    ),
+                }
                 if tx
                     .send(Control::Input(Input::Hotkey { event, t_ms }))
                     .is_err()
@@ -234,6 +252,7 @@ pub fn run() {
             commands::mic_test_stop,
             commands::open_mic_privacy,
             commands::open_data_folder,
+            commands::open_log_folder,
             commands::delete_aural,
             commands::set_dictionary,
             commands::accept_suggestion,

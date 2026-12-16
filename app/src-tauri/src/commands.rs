@@ -284,6 +284,13 @@ pub fn open_data_folder(app: State<'_, Arc<App>>) {
     crate::shell::open(&app.paths.data_dir.display().to_string());
 }
 
+#[tauri::command]
+pub fn open_log_folder(app: State<'_, Arc<App>>) {
+    let dir = app.paths.logs_dir();
+    let _ = std::fs::create_dir_all(&dir);
+    crate::shell::open(&dir.display().to_string());
+}
+
 /// "Delete Aural". Refuses unless the exact confirmation phrase was typed (the window
 /// checks too; this is the authoritative check). Removes the startup entry, quits, and
 /// leaves a cleanup step that deletes models, logs and settings once Aural's files are

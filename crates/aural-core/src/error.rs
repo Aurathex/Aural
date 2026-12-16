@@ -13,11 +13,13 @@ pub enum ErrorCode {
     InsertBlocked,
     FocusChanged,
     InsertFailed,
-    DeliveryUnconfirmed,
 }
 
+/// Pill text when the transcript was left on the clipboard for the user to paste.
+pub const COPIED: &str = "Copied: press Ctrl+V";
+
 impl ErrorCode {
-    pub const ALL: [ErrorCode; 8] = [
+    pub const ALL: [ErrorCode; 7] = [
         ErrorCode::MicBlocked,
         ErrorCode::MicUnavailable,
         ErrorCode::NoModel,
@@ -25,7 +27,6 @@ impl ErrorCode {
         ErrorCode::InsertBlocked,
         ErrorCode::FocusChanged,
         ErrorCode::InsertFailed,
-        ErrorCode::DeliveryUnconfirmed,
     ];
 
     /// Short text for the pill.
@@ -35,11 +36,10 @@ impl ErrorCode {
             ErrorCode::MicUnavailable => "No microphone",
             ErrorCode::NoModel => "No model",
             ErrorCode::EngineFailed => "Engine error",
-            // Text is on the clipboard in these three cases.
-            ErrorCode::InsertBlocked => "Copied — Ctrl+V",
-            ErrorCode::FocusChanged => "Copied — Ctrl+V",
-            ErrorCode::InsertFailed => "Copied — Ctrl+V",
-            ErrorCode::DeliveryUnconfirmed => "Check target input",
+            // Text is on the clipboard in these three cases: say what to do.
+            ErrorCode::InsertBlocked => COPIED,
+            ErrorCode::FocusChanged => COPIED,
+            ErrorCode::InsertFailed => COPIED,
         }
     }
 
@@ -48,10 +48,7 @@ impl ErrorCode {
         match self {
             ErrorCode::MicBlocked | ErrorCode::MicUnavailable => Some("microphone"),
             ErrorCode::NoModel | ErrorCode::EngineFailed => Some("models"),
-            ErrorCode::InsertBlocked
-            | ErrorCode::FocusChanged
-            | ErrorCode::InsertFailed
-            | ErrorCode::DeliveryUnconfirmed => None,
+            ErrorCode::InsertBlocked | ErrorCode::FocusChanged | ErrorCode::InsertFailed => None,
         }
     }
 }
@@ -74,6 +71,17 @@ mod tests {
             serde_json::to_string(&ErrorCode::MicBlocked).unwrap(),
             "\"mic_blocked\""
         );
+    }
+
+    #[test]
+    fn clipboard_fallbacks_tell_the_user_what_to_press() {
+        for code in [
+            ErrorCode::InsertBlocked,
+            ErrorCode::FocusChanged,
+            ErrorCode::InsertFailed,
+        ] {
+            assert_eq!(code.label(), "Copied: press Ctrl+V");
+        }
     }
 
     #[test]

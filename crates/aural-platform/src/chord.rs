@@ -265,6 +265,16 @@ pub struct MatchOutput {
     pub swallow: bool,
 }
 
+/// Keys that do not cancel a dictation in progress: Shift and Alt on their own (easily
+/// brushed while holding Ctrl + Win), and the browser, volume, media and launch keys
+/// (0xA6–0xB7) and vendor key 0xFF that keyboard software sends by itself.
+fn harmless_while_held(vk: u16) -> bool {
+    matches!(
+        vk,
+        0x10 | 0x12 | 0xA0 | 0xA1 | 0xA4 | 0xA5 | 0xA6..=0xB7 | 0xFF
+    )
+}
+
 /// Tracks physical key state and turns it into hotkey Down/Up/Cancel.
 #[derive(Debug, Clone)]
 pub struct ChordMatcher {
@@ -348,7 +358,8 @@ impl ChordMatcher {
                 };
             }
             if self.active {
-                if vk == VK_ESCAPE || !self.chord.contains(vk) {
+                let harmless = harmless_while_held(vk) && self.all_held();
+                if vk == VK_ESCAPE || (!self.chord.contains(vk) && !harmless) {
                     self.active = false;
                     self.latched = true;
                     let swallow = vk == VK_ESCAPE;
@@ -472,6 +483,29 @@ mod tests {
         assert!(!out.swallow);
         // Releasing the chord afterwards must not emit Up for a cancelled press.
         assert!(feed(&mut m, &[(RIGHT, false), (LWIN, false), (LCTRL, false)]).is_empty());
+    }
+
+    /// A brushed Shift or Alt, or a volume/media key sent by keyboard software, used to
+    /// cancel the dictation with nothing typed and no explanation.
+    #[test]
+    fn modifier_and_media_keys_do_not_cancel_a_dictation() {
+        let lalt = 0xA4;
+        let volume_up = 0xAF;
+        let play_pause = 0xB3;
+        let vendor_macro = 0xFF;
+        for extra in [LSHIFT, lalt, volume_up, play_pause, vendor_macro] {
+            let mut m = ChordMatcher::new(chord(&["Ctrl", "Win"]));
+            feed(&mut m, &[(LCTRL, true), (LWIN, true)]);
+            let out = m.on_key(extra, true, false);
+            assert_eq!(out.event, None, "vk {extra:#x} cancelled");
+            assert!(!out.swallow);
+            assert!(feed(&mut m, &[(extra, false)]).is_empty());
+            assert_eq!(
+                feed(&mut m, &[(LWIN, false), (LCTRL, false)]),
+                vec![HotkeyEvent::Up],
+                "vk {extra:#x}"
+            );
+        }
     }
 
     #[test]

@@ -35,6 +35,8 @@ pub enum Event {
     Transcript(String),
     TranscriptEmpty,
     Inserted,
+    /// Paste keys sent to the right window; the app did not visibly read the text.
+    InsertUnconfirmed,
     InsertFailed(ErrorCode),
     /// Platform already handled clipboard recovery; preserve any newer user copy.
     InsertRecovery(ErrorCode),
@@ -50,6 +52,42 @@ pub enum PillState {
     Processing,
     Success,
     Error(ErrorCode),
+    /// A dictation ended without text for an ordinary reason: say which, briefly.
+    Notice(Notice),
+}
+
+/// Why a dictation ended without text. Never drop one silently: the user should know
+/// whether to hold longer, check the microphone, or wait.
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Hash, Serialize)]
+#[serde(rename_all = "snake_case")]
+pub enum Notice {
+    /// Released before `MIN_HOLD_MS`.
+    HoldLonger,
+    /// Another key (or Esc) was pressed while holding the shortcut.
+    Cancelled,
+    /// The recording was silent, or the model heard no words.
+    NothingHeard,
+    /// The shortcut was pressed while the previous dictation was still being read.
+    StillFinishing,
+}
+
+impl Notice {
+    pub const ALL: [Notice; 4] = [
+        Notice::HoldLonger,
+        Notice::Cancelled,
+        Notice::NothingHeard,
+        Notice::StillFinishing,
+    ];
+
+    /// Short text for the pill (at most 20 characters).
+    pub fn label(self) -> &'static str {
+        match self {
+            Notice::HoldLonger => "Hold a little longer",
+            Notice::Cancelled => "Cancelled: key press",
+            Notice::NothingHeard => "Didn't hear anything",
+            Notice::StillFinishing => "Still finishing…",
+        }
+    }
 }
 
 #[derive(Debug, Clone, PartialEq, Eq)]
@@ -80,10 +118,13 @@ fn stop() -> (State, Vec<Effect>) {
     )
 }
 
-fn discard() -> (State, Vec<Effect>) {
+fn discard(why: Notice) -> (State, Vec<Effect>) {
     (
-        State::Idle,
-        vec![Effect::StopCaptureDiscard, Effect::Pill(PillState::Hidden)],
+        State::Done,
+        vec![
+            Effect::StopCaptureDiscard,
+            Effect::Pill(PillState::Notice(why)),
+        ],
     )
 }
 
@@ -94,14 +135,14 @@ pub fn step(state: State, event: Event, mode: HotkeyMode) -> (State, Vec<Effect>
 
         (State::Listening { since_ms }, E::HotkeyUp { t_ms }) if mode == HotkeyMode::PushToTalk => {
             if t_ms.saturating_sub(since_ms) < MIN_HOLD_MS {
-                discard()
+                discard(Notice::HoldLonger)
             } else {
                 stop()
             }
         }
         (State::Listening { .. }, E::HotkeyDown { .. }) if mode == HotkeyMode::Toggle => stop(),
         (State::Listening { .. }, E::MaxDurationReached) => stop(),
-        (State::Listening { .. }, E::Cancel) => discard(),
+        (State::Listening { .. }, E::Cancel) => discard(Notice::Cancelled),
         (State::Listening { .. }, E::Failed(code)) => (
             State::Done,
             vec![
@@ -114,9 +155,14 @@ pub fn step(state: State, event: Event, mode: HotkeyMode) -> (State, Vec<Effect>
             State::Inserting { text: text.clone() },
             vec![Effect::Insert(text)],
         ),
-        (State::Processing, E::TranscriptEmpty) => {
-            (State::Idle, vec![Effect::Pill(PillState::Hidden)])
-        }
+        (State::Processing, E::TranscriptEmpty) => (
+            State::Done,
+            vec![Effect::Pill(PillState::Notice(Notice::NothingHeard))],
+        ),
+        (s @ (State::Processing | State::Inserting { .. }), E::HotkeyDown { .. }) => (
+            s,
+            vec![Effect::Pill(PillState::Notice(Notice::StillFinishing))],
+        ),
         (State::Processing, E::Failed(code)) => {
             (State::Done, vec![Effect::Pill(PillState::Error(code))])
         }
@@ -124,6 +170,10 @@ pub fn step(state: State, event: Event, mode: HotkeyMode) -> (State, Vec<Effect>
         (State::Inserting { .. }, E::Inserted) => {
             (State::Done, vec![Effect::Pill(PillState::Success)])
         }
+        (State::Inserting { text }, E::InsertUnconfirmed) => (
+            State::Done,
+            vec![Effect::RememberLast(text), Effect::Pill(PillState::Success)],
+        ),
         (State::Inserting { text }, E::InsertRecovery(code)) => (
             State::Done,
             vec![
@@ -191,9 +241,12 @@ mod tests {
                 Event::HotkeyUp { t_ms: 1100 },
             ],
         );
-        assert_eq!(s, State::Idle);
+        assert_eq!(s, State::Done);
         assert!(fx.contains(&Effect::StopCaptureDiscard));
-        assert_eq!(fx.last(), Some(&Effect::Pill(PillState::Hidden)));
+        assert_eq!(
+            fx.last(),
+            Some(&Effect::Pill(PillState::Notice(Notice::HoldLonger)))
+        );
     }
 
     #[test]
@@ -216,18 +269,57 @@ mod tests {
             PushToTalk,
             vec![Event::HotkeyDown { t_ms: 0 }, Event::Cancel],
         );
-        assert_eq!(s, State::Idle);
+        assert_eq!(s, State::Done);
         assert_eq!(
             &fx[2..],
-            &[Effect::StopCaptureDiscard, Effect::Pill(PillState::Hidden)]
+            &[
+                Effect::StopCaptureDiscard,
+                Effect::Pill(PillState::Notice(Notice::Cancelled))
+            ]
         );
     }
 
     #[test]
-    fn hotkey_ignored_while_processing() {
+    fn hotkey_while_processing_says_it_is_still_finishing() {
         let (s, fx) = step(State::Processing, Event::HotkeyDown { t_ms: 5 }, PushToTalk);
         assert_eq!(s, State::Processing);
+        assert_eq!(
+            fx,
+            vec![Effect::Pill(PillState::Notice(Notice::StillFinishing))]
+        );
+        let inserting = State::Inserting { text: "x".into() };
+        let (s, fx) = step(inserting.clone(), Event::HotkeyDown { t_ms: 5 }, PushToTalk);
+        assert_eq!(s, inserting);
+        assert_eq!(
+            fx,
+            vec![Effect::Pill(PillState::Notice(Notice::StillFinishing))]
+        );
+    }
+
+    #[test]
+    fn a_settle_while_still_processing_is_ignored() {
+        let (s, fx) = step(State::Processing, Event::Settled, PushToTalk);
+        assert_eq!(s, State::Processing);
         assert!(fx.is_empty());
+    }
+
+    #[test]
+    fn a_notice_settles_back_to_hidden() {
+        let (s, _) = step_all(
+            PushToTalk,
+            vec![Event::HotkeyDown { t_ms: 0 }, Event::HotkeyUp { t_ms: 10 }],
+        );
+        let (s, fx) = step(s, Event::Settled, PushToTalk);
+        assert_eq!(s, State::Idle);
+        assert_eq!(fx, vec![Effect::Pill(PillState::Hidden)]);
+    }
+
+    #[test]
+    fn notice_labels_fit_the_pill() {
+        for n in Notice::ALL {
+            let l = n.label();
+            assert!(!l.is_empty() && l.chars().count() <= 20, "{n:?}: {l:?}");
+        }
     }
 
     #[test]
@@ -263,10 +355,13 @@ mod tests {
     }
 
     #[test]
-    fn empty_transcript_hides_silently() {
+    fn empty_transcript_says_nothing_was_heard() {
         let (s, fx) = step(State::Processing, Event::TranscriptEmpty, PushToTalk);
-        assert_eq!(s, State::Idle);
-        assert_eq!(fx, vec![Effect::Pill(PillState::Hidden)]);
+        assert_eq!(s, State::Done);
+        assert_eq!(
+            fx,
+            vec![Effect::Pill(PillState::Notice(Notice::NothingHeard))]
+        );
     }
 
     #[test]
@@ -275,7 +370,7 @@ mod tests {
             State::Inserting {
                 text: "retained transcript".into(),
             },
-            Event::InsertRecovery(ErrorCode::DeliveryUnconfirmed),
+            Event::InsertRecovery(ErrorCode::InsertFailed),
             HotkeyMode::PushToTalk,
         );
         assert_eq!(state, State::Done);
@@ -283,7 +378,29 @@ mod tests {
             effects,
             vec![
                 Effect::RememberLast("retained transcript".into()),
-                Effect::Pill(PillState::Error(ErrorCode::DeliveryUnconfirmed)),
+                Effect::Pill(PillState::Error(ErrorCode::InsertFailed)),
+            ]
+        );
+    }
+
+    /// The paste keys went to the right window but the app gave no sign it read the
+    /// text (it may read it in a way Aural cannot see). That is not an error to show;
+    /// the text stays in "Paste last transcript" in case.
+    #[test]
+    fn an_unconfirmed_paste_is_shown_as_success_and_kept_for_recovery() {
+        let (state, effects) = step(
+            State::Inserting {
+                text: "probably typed".into(),
+            },
+            Event::InsertUnconfirmed,
+            HotkeyMode::PushToTalk,
+        );
+        assert_eq!(state, State::Done);
+        assert_eq!(
+            effects,
+            vec![
+                Effect::RememberLast("probably typed".into()),
+                Effect::Pill(PillState::Success),
             ]
         );
     }

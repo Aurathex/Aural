@@ -129,7 +129,7 @@ and choose **Open Aural**, to see its window; **Quit Aural** closes it completel
    Windows** under General if you want it there after every sign-in.
 
 If something goes wrong the pill says so briefly — for example "Mic blocked" (Windows
-privacy settings), "No model", or "Copied — Ctrl+V" when Aural couldn't type into the
+privacy settings), "No model", or "Copied: press Ctrl+V" when Aural couldn't type into the
 window (admin apps, or you switched windows) and left the text on your clipboard.
 
 ## Update

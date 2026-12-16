@@ -185,7 +185,9 @@ export type PillState =
   | { state: "listening" }
   | { state: "processing" }
   | { state: "success" }
-  | { state: "error"; error: string };
+  | { state: "error"; error: string }
+  /** Ended without text for an ordinary reason (held too briefly, cancelled, silent). */
+  | { state: "notice"; error: string };
 
 export interface PillView {
   state: PillState;

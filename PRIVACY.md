@@ -23,6 +23,12 @@ Aural is built so your voice never leaves your PC.
   Particular apps can be left out (for example a password manager) on the Writing page.
 - **Counts your dictation** (numbers only: dictations, words, time spoken, which model
   and which app) for the summary on the History page. It can be turned off or reset.
+- **Keeps a small diagnostic log on your PC** (`logs\aural.log`, at most three files of
+  about 1 MB each): when the hotkey was pressed and released, which key cancelled a
+  dictation, how long the recording was and how loud, and any error. Never audio, never
+  what you said, never clipboard contents. It is never sent anywhere; Settings → About →
+  **Open log folder** shows it, so you can look at it or attach it to a bug report
+  yourself.
 - **Tidies text on your PC.** Light tidy-up and the dictionary are plain rules. AI tidy-up
   uses a writing helper model that runs on your PC in its own Aural process.
 
@@ -51,7 +57,7 @@ security policy only allows talking to Aural itself).
 | Where | What |
 |---|---|
 | `%LOCALAPPDATA%\Aural` | the program |
-| `%LOCALAPPDATA%\com.aurathex.aural` | downloaded models (`models`, and `text-models` for the writing helper), your dictation history (`history.jsonl`, text only) and statistics (`stats.json`, numbers only), the PC check's results (`hardware.json`: speed and accuracy of each model on this PC, and a description of the processor, memory and graphics cards) and the settings window's web view cache |
+| `%LOCALAPPDATA%\com.aurathex.aural` | downloaded models (`models`, and `text-models` for the writing helper), your dictation history (`history.jsonl`, text only) and statistics (`stats.json`, numbers only), the PC check's results (`hardware.json`: speed and accuracy of each model on this PC, and a description of the processor, memory and graphics cards), the diagnostic log (`logs`) and the settings window's web view cache |
 | `%APPDATA%\com.aurathex.aural\settings.json` | your settings (hotkey, microphone, model, startup, tidy-up, per-app settings, history) |
 | `%APPDATA%\com.aurathex.aural\dictionary.json` | your dictionary and the suggestions learned from your fixes |
 | `HKCU\Software\Microsoft\Windows\CurrentVersion\Run\Aural` | only if you turn on "Start Aural with Windows" |
