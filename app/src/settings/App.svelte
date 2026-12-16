@@ -103,9 +103,9 @@
 
   function status(a: AppState): string {
     switch (a.engine.state) {
-      case "ready": return `Ready — ${a.settings.hotkey.mode === "toggle" ? "press" : "hold"} ${a.hotkey_display}`;
+      case "ready": return `Ready: ${a.settings.hotkey.mode === "toggle" ? "press" : "hold"} ${a.hotkey_display}`;
       case "loading": return "Getting the model ready…";
-      case "sleeping": return `Ready — ${a.settings.hotkey.mode === "toggle" ? "press" : "hold"} ${a.hotkey_display}`;
+      case "sleeping": return `Ready: ${a.settings.hotkey.mode === "toggle" ? "press" : "hold"} ${a.hotkey_display}`;
       case "error": return "The model couldn't start";
       default: return "Download a model to begin";
     }
@@ -129,7 +129,7 @@
         <span class="dot" class:ready={app.engine.state === "ready"}></span>
         <span>{status(app)}</span>
       </div>
-      {#if !inApp}<div class="demo">Design preview — demo data</div>{/if}
+      {#if !inApp}<div class="demo">Design preview, demo data</div>{/if}
     </aside>
     <main>
       <div class="save-status" role="status" aria-live="polite">{saving ? "Saving changes…" : saveError ? "Changes weren't saved" : "Settings save automatically"}</div>

@@ -35,8 +35,8 @@ pub fn show_update(app: &App) {
             .map(|c| c.display())
             .unwrap_or_default();
         let tip = match &found {
-            Some(a) => format!("Aural — {} is available", a.version),
-            None => format!("Aural — hold {hotkey} to dictate"),
+            Some(a) => format!("Aural: {} is available", a.version),
+            None => format!("Aural: hold {hotkey} to dictate"),
         };
         let _ = tray.set_tooltip(Some(tip));
     }
@@ -62,7 +62,7 @@ pub fn build(app: &Arc<App>, hotkey: &str) -> tauri::Result<()> {
                     "missing app icon",
                 )))?,
         )
-        .tooltip(format!("Aural — hold {hotkey} to dictate"))
+        .tooltip(format!("Aural: hold {hotkey} to dictate"))
         .menu(&menu)
         .show_menu_on_left_click(false)
         .on_menu_event(move |handle, event| match event.id().as_ref() {
