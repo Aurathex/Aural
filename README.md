@@ -26,8 +26,8 @@ The **only** official download is the Releases page of the official repository:
 <https://github.com/Aurathex/Aural/releases>
 
 1. Open the latest release (currently
-   [Aural 0.3.1](https://github.com/Aurathex/Aural/releases/tag/v0.3.1)).
-2. Under **Assets**, download **`Aural_0.3.1_x64-setup.exe`** (the Windows installer,
+   [Aural 0.3.5](https://github.com/Aurathex/Aural/releases/tag/v0.3.5)).
+2. Under **Assets**, download **`Aural_0.3.5_x64-setup.exe`** (the Windows installer,
    64-bit; for a newer release the version number in the name changes).
 
 Aural runs on 64-bit Windows 10 (version 1809 or later) and Windows 11. It isn't in the
@@ -66,7 +66,7 @@ Aural's first releases are **not code-signed**. What that means for you:
    on the same release page:
 
    ```powershell
-   Get-FileHash .\Aural_0.3.1_x64-setup.exe -Algorithm SHA256
+   Get-FileHash .\Aural_0.3.5_x64-setup.exe -Algorithm SHA256
    ```
 
 3. **Build provenance.** Each release installer is built by the repository's public
@@ -75,7 +75,7 @@ Aural's first releases are **not code-signed**. What that means for you:
    what that workflow built, and from which commit:
 
    ```powershell
-   gh attestation verify .\Aural_0.3.1_x64-setup.exe --repo Aurathex/Aural
+   gh attestation verify .\Aural_0.3.5_x64-setup.exe --repo Aurathex/Aural
    ```
 
 ### Inspect it yourself, or ask an AI coding agent to
@@ -94,7 +94,7 @@ Worth looking at:
 | Keyboard hook, clipboard and text insertion | `crates/aural-platform/src/` |
 | Third-party licenses | `THIRD_PARTY_NOTICES.md` |
 
-A prompt you could use: *"Review github.com/Aurathex/Aural at tag v0.3.1. Check what the
+A prompt you could use: *"Review github.com/Aurathex/Aural at tag v0.3.5. Check what the
 installer and uninstaller change on my PC, every network request the app can make,
 where speech models are downloaded from and how they are verified, how the keyboard
 hook and clipboard are used, and whether the release workflow could ship anything other
@@ -103,7 +103,7 @@ guarantee.
 
 ## Install
 
-1. Double-click **`Aural_0.3.1_x64-setup.exe`**. If Windows SmartScreen warns you, see
+1. Double-click **`Aural_0.3.5_x64-setup.exe`**. If Windows SmartScreen warns you, see
    [The installer is not code-signed](#the-installer-is-not-code-signed) above.
 2. Follow the installer. It installs Aural **for your Windows user only** and doesn't
    need administrator rights. The default folder is `%LOCALAPPDATA%\Aural`.
@@ -119,24 +119,28 @@ and choose **Open Aural**, to see its window; **Quit Aural** closes it completel
 
 ## First run
 
-1. Aural opens on **Models** and offers to check your PC: it tries two small test models
-   (about 75 MB, only if you agree) and then shows which models suit this PC, in plain
-   words. Download the one marked **Recommended** (often Parakeet TDT 0.6B v2, 661 MB).
-   Downloads are checked against a fixed SHA-256 before use.
+1. Aural opens on **Models** with **Test my PC**. Nothing runs until you click it: it
+   measures your processor and graphics card with two small test models (about 75 MB)
+   and then shows the model that suits this PC, with the expected wait, accuracy in
+   plain words and a **Download and use** button. Downloads are checked against a fixed
+   SHA-256 before use.
 2. Click into any app, hold **Ctrl + Win**, speak, let go. The text appears where your
    cursor is.
 3. Closing the window keeps Aural in the notification area. Turn on **Start Aural with
    Windows** under General if you want it there after every sign-in.
 
-If something goes wrong the pill says so briefly — for example "Mic blocked" (Windows
+If something goes wrong the pill says so briefly, for example "Mic blocked" (Windows
 privacy settings), "No model", or "Copied: press Ctrl+V" when Aural couldn't type into the
-window (admin apps, or you switched windows) and left the text on your clipboard.
+window (admin apps, or you switched windows) and left the text on your clipboard. When
+nothing is typed for an ordinary reason it says that too: "Hold a little longer",
+"Cancelled: key press", "Didn't hear anything".
 
 ## Update
 
-Aural doesn't check for updates by itself. New versions are published on the
-[Releases page](https://github.com/Aurathex/Aural/releases) (on GitHub you can choose
-**Watch → Custom → Releases** to be notified).
+New versions are published on the [Releases page](https://github.com/Aurathex/Aural/releases).
+From 0.3.5 Aural can tell you when one is out: it asks once, and you can change it under
+General. If you say yes, it checks GitHub once a day (see [Privacy](PRIVACY.md)) and shows
+the new version in the tray and on About. It never downloads or installs anything itself.
 
 1. Download the new `Aural_<version>_x64-setup.exe` from the Releases page and, ideally,
    check it as described above.
@@ -176,6 +180,35 @@ Modification and redistribution are allowed for permitted noncommercial purposes
 Commercial use requires separate permission from Aurathex. See [licensing](docs/LICENSING.md).
 Speech models and
 third-party components keep their own licenses ([THIRD_PARTY_NOTICES.md](THIRD_PARTY_NOTICES.md)).
+
+## What is new in 0.3.5
+
+- **No more false "Check target input".** Many apps (browsers, Electron apps such as VS
+  Code, terminals) read pasted text without identifying themselves, which Aural used to
+  miss: it waited three seconds on "Transcribing" and then warned although the words were
+  typed. Such a read right after the paste keys now counts, and the pill clears as soon
+  as the text is taken.
+- **The pill always says why.** A too-short press, a cancelling key or a silent
+  microphone each get a short message instead of the pill just vanishing. Shift, Alt
+  and media keys no longer cancel a dictation. A small local diagnostic log (no audio,
+  no text) helps with bug reports: About → **Open log folder**.
+- **Test My PC, reworked.** Starts only when you click, shows its steps, progress and
+  time left, and ends with one clear recommendation you can download and switch to in
+  one click. It never recommends a model that makes you wait more than 1.5 s.
+- **Leaner model line-up.** Kept: Parakeet TDT 0.6B v2 (English default) and v3 (25
+  languages), Moonshine Streaming small (live text), Whisper large-v3-turbo (best with a
+  graphics card) and Cohere Transcribe (most accurate, slower). Retired: Moonshine base,
+  Moonshine Streaming tiny, Distil-Whisper large-v3.5, Whisper small.en and base.en.
+  If you use one of them it keeps working; Models lists it under **Retired** with a
+  one-click switch.
+- **Faster Whisper on graphics cards.** large-v3-turbo on the reference RTX 4070:
+  276 → 136 ms per sentence and 1.3 → 0.9 GB of graphics memory, same accuracy.
+- **Frees memory when idle.** The speech model rests after 10 minutes without
+  dictation (Models page; "Never" available) and loads again while you speak.
+- **Optional new-version notice.** Asked once; a daily check of GitHub; nothing installs
+  by itself.
+
+For validation and limitations see [0.3.5 readiness](docs/release/v0.3.5-readiness.md).
 
 ## What is new in 0.3.1
 
