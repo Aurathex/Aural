@@ -7,6 +7,8 @@ Ilya Stupakov), kept unchanged. Source copied unmodified from the published 0.3.
 
 - `Cargo.toml`: example, test and dev-dependency sections removed (those files are not
   vendored).
+- `Cargo.toml`: `env_logger` dependency removed (no vendored source uses it; it pulled in
+  the unmaintained `humantime`, RUSTSEC-2026-0542).
 - `src/accel.rs`: `set_directml_device` / `get_directml_device` (new).
 - `src/onnx/session.rs`: DirectML uses the chosen device id when one is set.
 - `src/onnx/moonshine/streaming.rs`: a public live-stream API (`start_stream`,
