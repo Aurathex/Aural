@@ -18,7 +18,7 @@ already set in your shell, that value wins, so unset it.
 `scripts/prepare-bundle.ps1` builds the Whisper worker with Vulkan. whisper.cpp's shader
 build nests CMake projects deep enough to pass MSVC's 260-character path limit (error
 C1083) under a long checkout path, so when the build folder path is long it builds that
-worker in `<drive>\aural-vk-target`, or wherever `AURAL_VK_TARGET_DIR` points. Users
+worker in `<drive>\avk`, or wherever `AURAL_VK_TARGET_DIR` points. Users
 need nothing extra: the Vulkan runtime comes with the graphics driver.
 
 ## Layout
