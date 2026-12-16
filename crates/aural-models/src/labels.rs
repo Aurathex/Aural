@@ -12,6 +12,8 @@ use std::collections::BTreeMap;
 
 /// Slower than this after you stop speaking feels like waiting.
 pub const DICTATION_BUDGET_MS: u64 = 500;
+/// Never recommend a model that makes you wait longer than this for a typical sentence.
+pub const MAX_RECOMMENDED_MS: u64 = 1_500;
 /// To be recommended, a model may use at most this share of free RAM…
 pub const RAM_HEADROOM: f64 = 0.5;
 /// …and of the graphics card's memory.
@@ -114,7 +116,17 @@ pub fn labels(
         .copied()
         .filter(|c| c.p50 <= DICTATION_BUDGET_MS && c.roomy)
         .collect();
-    let recommended = pick_recommended(&in_budget, margin).or(fastest);
+    // Nothing in budget: the most accurate model that still answers within the cap
+    // (suitable is sorted fastest first, so ties go to the faster one).
+    let within_cap = || {
+        suitable
+            .iter()
+            .filter(|c| c.p50 <= MAX_RECOMMENDED_MS)
+            .min_by(|a, b| a.wer.total_cmp(&b.wer))
+    };
+    let recommended = pick_recommended(&in_budget, margin)
+        .or(fastest.filter(|c| c.p50 <= MAX_RECOMMENDED_MS && c.roomy))
+        .or_else(within_cap);
 
     let mut add = |c: Option<&Candidate>, label: Label| {
         if let Some(c) = c {
@@ -528,7 +540,50 @@ mod tests {
                 reason: Reason::NoGpu
             }]
         );
-        assert_eq!(holder(&l, &Label::Recommended), [id(SMALL, "cpu")]);
+        // small.en is more accurate but makes you wait 3.5 s; base.en (1.2 s) is the
+        // most accurate one within the 1.5 s cap.
+        assert_eq!(holder(&l, &Label::Recommended), [id(BASE, "cpu")]);
+    }
+
+    #[test]
+    fn nothing_is_recommended_that_makes_you_wait_over_one_and_a_half_seconds() {
+        // No AVX2, slow old processor: everything works, nothing is quick.
+        let mut slow = hw(8_000, 5_000, 4, vec![]);
+        slow.avx2 = false;
+        let rows = vec![
+            r(PK, Backend::Cpu, 0.0251, 1_900, 0.4, 861).row(),
+            r(BASE, Backend::Cpu, 0.0488, 1_600, 0.3, 275).row(),
+        ];
+        let l = labels(&rows, &slow, WORDS);
+        assert!(holder(&l, &Label::Recommended).is_empty(), "{l:?}");
+        // Still described, so the Models page can say what each one does.
+        assert_eq!(holder(&l, &Label::MostAccurate), [id(PK, "cpu")]);
+    }
+
+    #[test]
+    fn a_strong_gpu_desktop_recommends_within_budget_and_keeps_the_cap() {
+        let desktop = hw(
+            32_000,
+            24_000,
+            16,
+            vec![gpu(
+                "NVIDIA GeForce RTX 4080",
+                Vendor::Nvidia,
+                16_000,
+                false,
+            )],
+        );
+        let rows = vec![
+            r(PK, Backend::Cpu, 0.0251, 230, 0.05, 861).row(),
+            r(TURBO, Backend::Vulkan, 0.0240, 210, 0.04, 700)
+                .vram(1_800)
+                .row(),
+            r(TURBO, Backend::Cpu, 0.0240, 2_400, 0.6, 1_900).row(),
+        ];
+        let l = labels(&rows, &desktop, WORDS);
+        let rec = holder(&l, &Label::Recommended);
+        assert_eq!(rec.len(), 1);
+        assert_ne!(rec[0], id(TURBO, "cpu"));
     }
 
     #[test]

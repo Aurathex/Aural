@@ -103,8 +103,9 @@
 
   function status(a: AppState): string {
     switch (a.engine.state) {
-      case "ready": return `Ready — ${a.settings.hotkey.mode === "toggle" ? "press" : "hold"} ${a.hotkey_display}`;
+      case "ready": return `Ready: ${a.settings.hotkey.mode === "toggle" ? "press" : "hold"} ${a.hotkey_display}`;
       case "loading": return "Getting the model ready…";
+      case "sleeping": return `Ready: ${a.settings.hotkey.mode === "toggle" ? "press" : "hold"} ${a.hotkey_display}`;
       case "error": return "The model couldn't start";
       default: return "Download a model to begin";
     }
@@ -128,7 +129,7 @@
         <span class="dot" class:ready={app.engine.state === "ready"}></span>
         <span>{status(app)}</span>
       </div>
-      {#if !inApp}<div class="demo">Design preview — demo data</div>{/if}
+      {#if !inApp}<div class="demo">Design preview, demo data</div>{/if}
     </aside>
     <main>
       <div class="save-status" role="status" aria-live="polite">{saving ? "Saving changes…" : saveError ? "Changes weren't saved" : "Settings save automatically"}</div>
@@ -136,6 +137,18 @@
         <div class="notice" role="alert">
           <span>{app.notice}</span>
           <button class="btn quiet" onclick={async () => receive(await call<AppState>("dismiss_notice"))}>Dismiss</button>
+        </div>
+      {/if}
+      {#if app.settings.updates.notify === null}
+        <div class="notice ask" role="dialog" aria-labelledby="ask-updates-title">
+          <div>
+            <strong id="ask-updates-title">Tell me when a new version of Aural is out?</strong>
+            <p>Aural will check GitHub once a day. Nothing about you or your use is sent. You can change this in General.</p>
+          </div>
+          <div class="ask-buttons">
+            <button class="btn primary" onclick={async () => receive(await call<AppState>("set_update_notify", { on: true }))}>Yes</button>
+            <button class="btn" onclick={async () => receive(await call<AppState>("set_update_notify", { on: false }))}>No</button>
+          </div>
         </div>
       {/if}
       {#if saveError}
@@ -162,6 +175,9 @@
 
 <style>
   .shell { display: flex; height: 100vh; overflow: hidden; }
+  .notice.ask { align-items: center; gap: 16px; }
+  .notice.ask p { margin: 4px 0 0; color: var(--ink-2); font-size: 12.5px; }
+  .ask-buttons { display: flex; gap: 8px; flex: none; }
   aside {
     display: flex;
     flex-direction: column;

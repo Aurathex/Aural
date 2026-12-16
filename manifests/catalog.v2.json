@@ -57,7 +57,14 @@
           "backend": "cpu",
           "min_ram_mb": 8192,
           "min_vram_mb": 0,
-          "reference": null
+          "reference": {
+            "wer": 0.0114,
+            "p50_ms": 3081,
+            "rtf": 0.534,
+            "load_ms": 4139,
+            "ram_mb": 2347,
+            "vram_mb": 0
+          }
         }
       ]
     },
@@ -246,6 +253,7 @@
       "precision": "int8",
       "streaming": false,
       "probe": false,
+      "retired": true,
       "description": "Small and quick. A good fit for older or low-memory PCs.",
       "languages": [
         "en"
@@ -308,6 +316,7 @@
       "precision": "fp32",
       "streaming": true,
       "probe": false,
+      "retired": true,
       "description": "Shows your words as you speak. Very small and quick; makes more mistakes than the bigger models.",
       "languages": [
         "en"
@@ -506,13 +515,13 @@
           "min_ram_mb": 1024,
           "min_vram_mb": 1536,
           "reference": {
-            "wer": 0.0256,
-            "p50_ms": 295,
-            "rtf": 0.056,
-            "load_ms": 2495,
-            "ram_mb": 614,
-            "vram_mb": 1319,
-            "clips_wer": 0.0051
+            "wer": 0.0251,
+            "clips_wer": 0.0051,
+            "p50_ms": 136,
+            "rtf": 0.026,
+            "load_ms": 758,
+            "ram_mb": 613,
+            "vram_mb": 874
           }
         }
       ]
@@ -526,6 +535,7 @@
       "precision": "fp16",
       "streaming": false,
       "probe": false,
+      "retired": true,
       "description": "A faster, lighter version of Whisper's large model. Very accurate; works best with a graphics card.",
       "languages": [
         "en"
@@ -584,6 +594,7 @@
       "precision": "q8_0",
       "streaming": false,
       "probe": false,
+      "retired": true,
       "description": "Good accuracy, lighter on memory. A solid choice for older PCs.",
       "languages": [
         "en"
@@ -642,6 +653,7 @@
       "precision": "q8_0",
       "streaming": false,
       "probe": false,
+      "retired": true,
       "description": "Smallest and quickest to download. Less accurate.",
       "languages": [
         "en"
@@ -725,12 +737,12 @@
           "min_vram_mb": 0,
           "reference": {
             "wer": 0.064,
-            "p50_ms": 333,
-            "rtf": 0.063,
-            "load_ms": 179,
-            "ram_mb": 193,
-            "vram_mb": 0,
-            "clips_wer": 0.0404
+            "clips_wer": 0.0404,
+            "p50_ms": 338,
+            "rtf": 0.065,
+            "load_ms": 62,
+            "ram_mb": 123,
+            "vram_mb": 0
           }
         },
         {
@@ -738,13 +750,13 @@
           "min_ram_mb": 256,
           "min_vram_mb": 256,
           "reference": {
-            "wer": 0.063,
-            "p50_ms": 53,
-            "rtf": 0.01,
-            "load_ms": 381,
-            "ram_mb": 180,
-            "vram_mb": 270,
-            "clips_wer": 0.0379
+            "wer": 0.0635,
+            "clips_wer": 0.0379,
+            "p50_ms": 36,
+            "rtf": 0.007,
+            "load_ms": 256,
+            "ram_mb": 181,
+            "vram_mb": 200
           }
         }
       ]

@@ -126,7 +126,18 @@ describe("plain-language copy", () => {
   });
 
   it("says when a downloaded model is being tried in the background", () => {
-    const base = { running: false, done: 0, total: 0, tested: true, stale: false, test_models_installed: true };
+    const base = {
+      running: false,
+      done: 0,
+      total: 0,
+      tested: true,
+      stale: false,
+      test_models_installed: true,
+      started_at_ms: null,
+      download_done: 0,
+      download_total: 0,
+      tested_at_ms: null,
+    };
     const measuring = { ...base, step: { step: "measuring" as const, variant: "moonshine-base-int8@cpu" } };
     expect(backgroundMeasuring(measuring, "Moonshine base")).toBe(
       "Trying Moonshine base on your processor… You can keep dictating.",
@@ -138,7 +149,18 @@ describe("plain-language copy", () => {
   });
 
   it("asks again before a re-check downloads the test models", () => {
-    const base = { running: false, step: null, done: 0, total: 0, tested: true, stale: false };
+    const base = {
+      running: false,
+      step: null,
+      done: 0,
+      total: 0,
+      tested: true,
+      stale: false,
+      started_at_ms: null,
+      download_done: 0,
+      download_total: 0,
+      tested_at_ms: null,
+    };
     // Test models not on this PC: offer the download and the no-download check.
     const ask = recheckChoices({ ...base, test_models_installed: false });
     expect(ask.map((c) => c.allowDownload)).toEqual([true, false]);

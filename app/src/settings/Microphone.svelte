@@ -91,7 +91,7 @@
           <div class="title">Test</div>
           <div class="desc">
             {#if testError}{testError}
-            {:else if testing}Speak — the bars follow your voice exactly as the pill will.
+            {:else if testing}Speak: the bars follow your voice exactly as the pill will.
             {:else}See the listening pill react to your microphone.{/if}
           </div>
         </div>

@@ -20,6 +20,8 @@ pub const TRANSCRIBING: &str = "Transcribing…";
 pub const AI_TIDYING: &str = "AI tidying up…";
 pub const AI_REWORDING: &str = "AI rewording…";
 const ERROR_MS: u64 = 2_500;
+/// How long a "why nothing was typed" notice stays on the pill.
+const NOTICE_MS: u64 = 1_500;
 const RATE: u32 = 16_000;
 
 #[derive(Debug, Clone, PartialEq, Eq)]
@@ -90,6 +92,34 @@ fn insert_failure(reason: Reason) -> ErrorCode {
     }
 }
 
+/// Event name for the diagnostic log: never the transcript itself.
+fn event_name(e: &Event) -> String {
+    match e {
+        Event::HotkeyDown { .. } => "hotkey_down".into(),
+        Event::HotkeyUp { .. } => "hotkey_up".into(),
+        Event::Cancel => "cancel".into(),
+        Event::MaxDurationReached => "max_duration".into(),
+        Event::Transcript(_) => "transcript".into(),
+        Event::TranscriptEmpty => "transcript_empty".into(),
+        Event::Inserted => "inserted".into(),
+        Event::InsertUnconfirmed => "insert_unconfirmed".into(),
+        Event::InsertFailed(c) => format!("insert_failed:{c:?}"),
+        Event::InsertRecovery(c) => format!("insert_recovery:{c:?}"),
+        Event::Failed(c) => format!("failed:{c:?}"),
+        Event::Settled => "settled".into(),
+    }
+}
+
+fn state_name(s: &State) -> &'static str {
+    match s {
+        State::Idle => "idle",
+        State::Listening { .. } => "listening",
+        State::Processing => "processing",
+        State::Inserting { .. } => "inserting",
+        State::Done => "done",
+    }
+}
+
 impl<I: DictationIo> Dictation<I> {
     pub fn new(io: I, mode: HotkeyMode) -> Self {
         Self {
@@ -125,7 +155,18 @@ impl<I: DictationIo> Dictation<I> {
         let mut queue = VecDeque::from([first]);
         while let Some(event) = queue.pop_front() {
             let was_listening = matches!(self.state, State::Listening { .. });
+            let name = event_name(&event);
             let (next, effects) = step(self.state.clone(), event, self.mode);
+            if std::mem::discriminant(&next) != std::mem::discriminant(&self.state) {
+                aural_core::diag::event(
+                    "state",
+                    &[
+                        ("from", &state_name(&self.state)),
+                        ("to", &state_name(&next)),
+                        ("on", &name),
+                    ],
+                );
+            }
             if !was_listening && matches!(next, State::Listening { .. }) {
                 self.session += 1;
                 self.io.schedule(
@@ -159,6 +200,15 @@ impl<I: DictationIo> Dictation<I> {
                 self.release_hwnd = self.io.foreground();
                 let pcm = self.io.stop_capture();
                 let speech = aural_audio::gate::trim_silence(&pcm, RATE);
+                let peak = pcm.iter().fold(0f32, |m, s| m.max(s.abs()));
+                aural_core::diag::event(
+                    "capture",
+                    &[
+                        ("ms", &(pcm.len() as u64 * 1000 / u64::from(RATE))),
+                        ("speech_ms", &(speech.len() as u64 * 1000 / u64::from(RATE))),
+                        ("peak", &format!("{peak:.3}")),
+                    ],
+                );
                 let event = if speech.is_empty() {
                     self.io.live_cancel();
                     Event::TranscriptEmpty
@@ -188,14 +238,13 @@ impl<I: DictationIo> Dictation<I> {
             }
             Effect::Insert(text) => {
                 let outcome = self.io.insert(&text, self.release_hwnd);
+                aural_core::diag::event("insert", &[("outcome", &format!("{outcome:?}"))]);
                 let raw = std::mem::take(&mut self.raw);
                 self.io
                     .record(&raw, &text, outcome == InsertOutcome::Inserted);
                 let event = match outcome {
                     InsertOutcome::Inserted => Event::Inserted,
-                    InsertOutcome::PasteSent => {
-                        Event::InsertRecovery(ErrorCode::DeliveryUnconfirmed)
-                    }
+                    InsertOutcome::PasteSent => Event::InsertUnconfirmed,
                     InsertOutcome::CopiedOnly(reason) => {
                         Event::InsertRecovery(insert_failure(reason))
                     }
@@ -205,8 +254,18 @@ impl<I: DictationIo> Dictation<I> {
             Effect::CopyToClipboard(text) => self.io.copy(&text),
             Effect::RememberLast(text) => self.io.remember(&text),
             Effect::Pill(state) => {
+                match state {
+                    PillState::Notice(n) => {
+                        aural_core::diag::event("notice", &[("why", &format!("{n:?}"))])
+                    }
+                    PillState::Error(c) => {
+                        aural_core::diag::event("error", &[("code", &format!("{c:?}"))])
+                    }
+                    _ => {}
+                }
                 let label = match state {
                     PillState::Error(code) => Some(code.label().to_owned()),
+                    PillState::Notice(n) => Some(n.label().to_owned()),
                     PillState::Processing => Some(TRANSCRIBING.to_owned()),
                     _ => None,
                 };
@@ -218,6 +277,7 @@ impl<I: DictationIo> Dictation<I> {
                 let settle = match state {
                     PillState::Success => Some(SUCCESS_MS),
                     PillState::Error(_) => Some(ERROR_MS),
+                    PillState::Notice(_) => Some(NOTICE_MS),
                     _ => None,
                 };
                 if let Some(ms) = settle {
@@ -237,7 +297,7 @@ impl<I: DictationIo> Dictation<I> {
 mod tests {
     use super::*;
     use aural_core::error::ErrorCode;
-    use aural_core::session::PillState;
+    use aural_core::session::{Notice, PillState};
     use aural_platform::chord::HotkeyEvent;
     use aural_platform::insert::{InsertOutcome, Reason};
 
@@ -410,7 +470,10 @@ mod tests {
         );
         hold(&mut d, 1200);
         assert!(!d.io.log.iter().any(|l| l.starts_with("transcribe")));
-        assert_eq!(states(&d.io).last(), Some(&PillState::Hidden));
+        assert_eq!(
+            states(&d.io).last(),
+            Some(&PillState::Notice(Notice::NothingHeard))
+        );
     }
 
     #[test]
@@ -419,7 +482,10 @@ mod tests {
         d.io.transcript = Some(Ok("   ".into()));
         hold(&mut d, 1200);
         assert!(!d.io.log.iter().any(|l| l.starts_with("insert")));
-        assert_eq!(states(&d.io).last(), Some(&PillState::Hidden));
+        assert_eq!(
+            states(&d.io).last(),
+            Some(&PillState::Notice(Notice::NothingHeard))
+        );
     }
 
     #[test]
@@ -479,21 +545,18 @@ mod tests {
         assert_eq!(d.io.last.as_deref(), Some("keep this"));
         let last = d.io.pills.last().unwrap();
         assert_eq!(last.state, PillState::Error(ErrorCode::InsertBlocked));
-        assert_eq!(last.label.as_deref(), Some("Copied — Ctrl+V"));
+        assert_eq!(last.label.as_deref(), Some("Copied: press Ctrl+V"));
     }
 
     #[test]
-    fn unconfirmed_paste_is_remembered_without_copying_or_reporting_success() {
+    fn unconfirmed_paste_is_remembered_without_copying_or_showing_an_error() {
         let mut d = Dictation::new(ready(), HotkeyMode::PushToTalk);
         d.io.transcript = Some(Ok("review target".into()));
         d.io.insert_result = Some(InsertOutcome::PasteSent);
         hold(&mut d, 1200);
         assert!(d.io.copied.is_empty());
         assert_eq!(d.io.last.as_deref(), Some("review target"));
-        assert_eq!(
-            d.io.pills.last().unwrap().state,
-            PillState::Error(ErrorCode::DeliveryUnconfirmed)
-        );
+        assert_eq!(d.io.pills.last().unwrap().state, PillState::Success);
     }
 
     #[test]
@@ -525,7 +588,10 @@ mod tests {
         });
         assert!(d.io.log.contains(&"stop".to_string()));
         assert!(!d.io.log.iter().any(|l| l.starts_with("transcribe")));
-        assert_eq!(states(&d.io).last(), Some(&PillState::Hidden));
+        assert_eq!(
+            states(&d.io).last(),
+            Some(&PillState::Notice(Notice::Cancelled))
+        );
     }
 
     #[test]
@@ -673,7 +739,10 @@ mod tests {
         hold(&mut d, 1200);
         assert!(inserts(&d.io).is_empty());
         assert!(d.io.recorded.is_empty());
-        assert_eq!(states(&d.io).last(), Some(&PillState::Hidden));
+        assert_eq!(
+            states(&d.io).last(),
+            Some(&PillState::Notice(Notice::NothingHeard))
+        );
     }
 
     #[test]

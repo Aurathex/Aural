@@ -53,12 +53,20 @@ that nothing else happened (no message sent, no command run).
 - [ ] VS Code integrated terminal and Windows Terminal (PowerShell): text arrives on one
       line and is **not executed**
 - [ ] Slack or Teams or Discord message box: the message is **not sent**
-- [ ] Notepad run as administrator: pill says "Copied — Ctrl+V" and Ctrl+V pastes it
+- [ ] Notepad run as administrator: pill says "Copied: press Ctrl+V" and Ctrl+V pastes it
 - [ ] Switch windows between releasing the hotkey and the text arriving: pill says
-      "Copied — Ctrl+V"; nothing is typed into the new window
+      "Copied: press Ctrl+V"; nothing is typed into the new window
 - [ ] Copy an image first, then dictate: the image is still on the clipboard afterwards
 - [ ] Copy some text first, then dictate: that text is still on the clipboard afterwards,
       and dictated text does not appear in Win + V history
+
+## 0.3.5 pill delivery checks
+
+For each of Chrome, Edge, VS Code, Windows Terminal, Notepad, Word, and Discord or
+Slack: dictate a sentence.
+- [ ] No "Copied: press Ctrl+V" or other error when the text was typed
+- [ ] The pill clears right after the text appears (no 3 s "Transcribing…")
+- [ ] The previous clipboard is back afterwards
 
 ## 0.3.1 terminal and settings regression checks
 
@@ -66,8 +74,10 @@ The earlier background-reader failures were resolved with target-reader identity
 conservative unconfirmed delivery, cleanup contention handling, and transaction-owner
 scoping. The full platform suite now passes with SignalRGB running, without exclusions.
 Native selection replacement and actual Windows Terminal input-content fixtures pass.
-A clipboard read alone still does not prove insertion: unknown readers produce
-"Check target input" and preserve recovery rather than automatic retry.
+Since 0.3.5 a window-less read (Chromium, Electron, terminals) after the paste keys,
+with the target still in front, counts as the paste. A paste Aural cannot confirm is
+shown as done and kept in "Paste last transcript"; "Copied: press Ctrl+V" appears
+only when the target did not read the text.
 The checklist below distinguishes manual microphone/application checks from the
 completed automated/native fixtures; see docs/release/v0.3.1-readiness.md.
 

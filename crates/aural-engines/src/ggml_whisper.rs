@@ -140,6 +140,8 @@ pub fn load(model: &Path, backend: Backend, threads: usize) -> Result<Box<dyn Tr
     capture::take();
     let mut params = WhisperContextParameters::default();
     params.use_gpu(backend != Backend::Cpu);
+    // Same transcripts, less graphics memory and time (docs/benchmarks/2026-12-v0.3.5.md).
+    params.flash_attn(true);
     let devices = if backend == Backend::Cpu {
         Vec::new()
     } else {

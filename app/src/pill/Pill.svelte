@@ -51,7 +51,7 @@
 <div class="pill {kind}" class:leaving role="status" aria-live="polite">
   <span class="mark"><Logo size={18} weight={6} /></span>
   <div class="field">
-    {#if kind === "error"}
+    {#if kind === "error" || kind === "notice"}
       <span class="label">{current.label}</span>
     {:else if kind === "success"}
       <span class="line"></span>

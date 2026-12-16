@@ -11,6 +11,17 @@
 </script>
 
 <div class="page">
+  {#if app.update}
+    <section class="update" aria-labelledby="update-title">
+      <h2 id="update-title">Aural {app.update.version} is available</h2>
+      {#if app.update.summary}<p>{app.update.summary}</p>{/if}
+      <p class="muted small">Installing it is up to you: the download opens in your browser. Aural is not code-signed, so Windows may warn you; check the file comes from github.com/Aurathex/Aural.</p>
+      <div class="buttons">
+        <button class="btn primary" onclick={() => call("open_releases")}>Download</button>
+        <button class="btn quiet" onclick={() => call("skip_update")}>Skip this version</button>
+      </div>
+    </section>
+  {/if}
   <div class="brand">
     <span class="mark"><Logo size={40} /></span>
     <div>
@@ -29,6 +40,10 @@
       <div class="row">
         <div class="text"><div class="title">Data folder</div><div class="desc num">{app.data_dir}</div></div>
         <div class="control"><button class="btn" onclick={() => call("open_data_folder")}>Open</button></div>
+      </div>
+      <div class="row">
+        <div class="text"><div class="title">Diagnostic log</div><div class="desc">When the hotkey was pressed, what ended each dictation, and errors. Never audio or what you said. Stays on this PC; attach it to a bug report yourself if you like.</div></div>
+        <div class="control"><button class="btn" onclick={() => call("open_log_folder")}>Open log folder</button></div>
       </div>
     </div>
   </section>
@@ -87,4 +102,9 @@
   .credits p { margin: 0 0 6px; user-select: text; }
   .danger-outline { color: var(--danger); border-color: var(--danger); }
   .danger-outline:hover:not(:disabled) { background: var(--danger); color: var(--danger-ink); }
+  .update { margin: 0 0 20px; padding: 14px 16px; border: 1px solid var(--line); border-radius: var(--radius); }
+  .update h2 { margin: 0 0 6px; font-size: 14px; font-weight: 600; }
+  .update p { margin: 0 0 8px; color: var(--ink-2); }
+  .update .small { font-size: 12px; }
+  .update .buttons { display: flex; gap: 8px; }
 </style>

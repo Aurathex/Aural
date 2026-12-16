@@ -15,6 +15,7 @@ pub fn entry(id: &str, engine: Engine, streaming: bool) -> ModelEntry {
         precision: "int8".into(),
         streaming,
         probe: false,
+        retired: false,
         description: String::new(),
         languages: vec!["en".into()],
         license: ModelLicense {

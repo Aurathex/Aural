@@ -12,7 +12,8 @@ const states: [string, PillView][] = [
   ["Processing", { state: { state: "processing" }, label: null }],
   ["Success", { state: { state: "success" }, label: null }],
   ["Error — mic", { state: { state: "error", error: "mic_blocked" }, label: "Mic blocked" }],
-  ["Error — copied", { state: { state: "error", error: "insert_blocked" }, label: "Copied — Ctrl+V" }],
+  ["Error — copied", { state: { state: "error", error: "insert_blocked" }, label: "Copied: press Ctrl+V" }],
+  ["Notice — short hold", { state: { state: "notice", error: "hold_longer" }, label: "Hold a little longer" }],
 ];
 
 const root = document.getElementById("preview")!;

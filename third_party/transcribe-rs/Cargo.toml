@@ -130,9 +130,6 @@ optional = true
 [dependencies.derive_builder]
 version = "0.20.2"
 
-[dependencies.env_logger]
-version = "0.10.0"
-
 [dependencies.hound]
 version = "3.5.1"
 

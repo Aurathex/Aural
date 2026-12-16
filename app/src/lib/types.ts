@@ -7,7 +7,7 @@ export interface Settings {
   schema_version: number;
   hotkey: { keys: string[]; mode: HotkeyMode };
   audio: { device: string | null };
-  stt: { active_model: string | null; active_variant: string | null };
+  stt: { active_model: string | null; active_variant: string | null; idle_unload_minutes: number };
   startup: { launch_at_login: boolean };
   ui: { pill_position: PillPosition; sounds: boolean };
   live: { enabled: boolean };
@@ -21,6 +21,8 @@ export interface Settings {
   };
   apps: AppProfile[];
   history: { enabled: boolean; keep_days: number; stats: boolean };
+  /** notify null: the one-time question has not been answered yet. */
+  updates: { notify: boolean | null; last_check: number | null; skipped: string | null };
 }
 
 export type CleanupMode = "off" | "light" | "ai";
@@ -132,6 +134,8 @@ export interface ModelStatus {
   variants: string[];
   runtime: "onnx" | "ggml";
   precision: string;
+  /** No longer offered; listed only because it is installed. */
+  retired: boolean;
 }
 
 export interface InputDevice {
@@ -143,7 +147,9 @@ export type EngineStatus =
   | { state: "no_model" }
   | { state: "loading"; model: string }
   | { state: "ready"; model: string; label: string; backend: string }
-  | { state: "error"; model: string; message: string };
+  | { state: "error"; model: string; message: string }
+  /** Freed after a while unused; loads again while you speak. */
+  | { state: "sleeping"; model: string };
 
 export interface AppState {
   version: string;
@@ -168,6 +174,8 @@ export interface AppState {
   recent_apps: string[];
   history_count: number;
   touchup: TouchupPreview;
+  /** A newer Aural release found by the opt-in update check. */
+  update: { version: string; summary: string } | null;
 }
 
 export type Verdict =
@@ -185,7 +193,9 @@ export type PillState =
   | { state: "listening" }
   | { state: "processing" }
   | { state: "success" }
-  | { state: "error"; error: string };
+  | { state: "error"; error: string }
+  /** Ended without text for an ordinary reason (held too briefly, cancelled, silent). */
+  | { state: "notice"; error: string };
 
 export interface PillView {
   state: PillState;
@@ -278,6 +288,13 @@ export interface HwTestStatus {
   stale: boolean;
   /** The two small test models are already on this PC. */
   test_models_installed: boolean;
+  /** When the running check started (Unix ms). */
+  started_at_ms: number | null;
+  /** Test-model download progress in bytes, while downloading them. */
+  download_done: number;
+  download_total: number;
+  /** When this PC was last checked (Unix ms). */
+  tested_at_ms: number | null;
 }
 
 export interface TouchupPreview {

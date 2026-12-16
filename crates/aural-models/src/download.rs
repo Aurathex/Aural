@@ -80,6 +80,26 @@ impl Default for DownloadOptions {
     }
 }
 
+/// GET a small text document (the update check), with a generic user agent, no
+/// cookies and a short timeout. Nothing about the user or PC is sent.
+pub fn get_text(url: &str, timeout: Duration) -> Result<String, String> {
+    let agent: ureq::Agent = ureq::Agent::config_builder()
+        .timeout_global(Some(timeout))
+        .user_agent("Aural")
+        .build()
+        .into();
+    agent
+        .get(url)
+        .header("Accept", "application/vnd.github+json")
+        .call()
+        .map_err(|e| e.to_string())?
+        .body_mut()
+        .with_config()
+        .limit(1 << 20)
+        .read_to_string()
+        .map_err(|e| e.to_string())
+}
+
 /// Download every file of `entry` into the store, reporting progress over the whole
 /// model. Cancelling keeps `.partial` files so the next attempt resumes.
 pub fn download(
