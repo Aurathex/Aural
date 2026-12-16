@@ -33,8 +33,8 @@ if ($LASTEXITCODE -ne 0) { throw 'cargo build -p aural-stt-onnx failed' }
 # (the Vulkan loader comes with the GPU driver; nothing extra ships). Building it needs
 # the Vulkan SDK. whisper.cpp's shader build nests CMake projects deep enough to pass
 # MSVC's 260-character path limit (error C1083) under a long checkout path, so it gets
-# a short build folder when needed: AURAL_VK_TARGET_DIR, or <drive>\avk (CMake 4's
-# CMakeScratch try-compiles overflow even under <drive>\aural-vk-target).
+# a short build folder when needed: AURAL_VK_TARGET_DIR, or <drive>\v (CMake 4's
+# CMakeScratch try-compiles overflow even under <drive>\avk\release).
 if (-not $env:VULKAN_SDK) { $env:VULKAN_SDK = [Environment]::GetEnvironmentVariable('VULKAN_SDK', 'Machine') }
 if (-not $env:VULKAN_SDK -or -not (Test-Path (Join-Path $env:VULKAN_SDK 'Bin\glslc.exe'))) {
     throw 'The Vulkan SDK is needed to build the Whisper worker (winget install KhronosGroup.VulkanSDK); see docs/building-windows.md'
@@ -45,7 +45,7 @@ if ($env:AURAL_VK_TARGET_DIR) {
     $ggmlTargetRoot = $env:AURAL_VK_TARGET_DIR
 } elseif ($targetRoot.Length -gt 18) {
     # "C:\Claude\Aural\target" (22 characters) already overflows in the shader build.
-    $ggmlTargetRoot = Join-Path ([IO.Path]::GetPathRoot("$root")) 'avk'
+    $ggmlTargetRoot = Join-Path ([IO.Path]::GetPathRoot("$root")) 'v'
 }
 Write-Host "Building aural-stt-ggml with Vulkan ($BuildProfile) in $ggmlTargetRoot..."
 $saved = $env:CARGO_TARGET_DIR
