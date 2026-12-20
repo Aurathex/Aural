@@ -211,3 +211,13 @@ mod tests {
         assert!(err.to_string().contains("--features onnx"), "{err}");
     }
 }
+
+#[cfg(test)]
+mod build_settings {
+    /// A build tuned to the build machine's CPU crashes on PCs with an older one.
+    #[test]
+    fn whisper_cpp_is_not_built_for_this_cpu() {
+        let config = include_str!("../../../.cargo/config.toml");
+        assert!(config.lines().any(|l| l.trim() == r#"GGML_NATIVE = "OFF""#));
+    }
+}
