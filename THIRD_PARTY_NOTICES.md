@@ -103,6 +103,7 @@ SOFTWARE.
 
 ## Writing helper models for AI tidy-up (downloaded on request, never bundled)
 
+- **Writing helper (best)** — Gemma 4 E2B by Google DeepMind (https://huggingface.co/google/gemma-4-E2B-it), Apache License 2.0. 4-bit ONNX export by onnx-community (https://huggingface.co/onnx-community/gemma-4-E2B-it-ONNX). License: https://www.apache.org/licenses/LICENSE-2.0
 - **Writing helper (small)** — Qwen2.5-0.5B-Instruct by the Qwen team, Alibaba Cloud (https://huggingface.co/Qwen/Qwen2.5-0.5B-Instruct), Apache License 2.0. 4-bit ONNX export by onnx-community (https://huggingface.co/onnx-community/Qwen2.5-0.5B-Instruct). License: https://www.apache.org/licenses/LICENSE-2.0
 
 ## JavaScript packages compiled into the user interface

@@ -38,7 +38,7 @@ const settings: Settings = {
   startup: { launch_at_login: false },
   ui: { pill_position: "bottom", sounds: true },
   live: { enabled: true },
-  text: { touchup: true, cleanup: "light", dictionary: true, ai_model: null, ai_reword_words: false, ai_reword_numbers: false },
+  text: { touchup: true, cleanup: "light", dictionary: true, ai_model: null, ai_reword_words: false, ai_reword_numbers: false, ai_style: "mine", review_rewrite: false },
   apps: [{ app: "windowsterminal.exe", cleanup: "off", dictionary: null, live: null, history: null }],
   history: { enabled: true, keep_days: 30, stats: true },
   updates: { notify: params.has("ask-updates") ? null : true, last_check: null, skipped: null },
@@ -216,6 +216,18 @@ const state: AppState = {
   },
   text_models: [
     {
+      id: "gemma-4-e2b-it-q4",
+      name: "Writing helper (best)",
+      description: "Rewrites in a casual, formal or concise style. About 2 to 5 seconds per sentence on a fast processor, much longer on a slow one.",
+      size_bytes: 3_646_000_000,
+      min_ram_mb: 2048,
+      license_id: "Apache-2.0",
+      attribution: "Gemma 4 E2B by Google DeepMind, Apache License 2.0.",
+      state: "available",
+      downloaded: 0,
+      in_use: false,
+    },
+    {
       id: "qwen2.5-0.5b-instruct-q4",
       name: "Writing helper (small)",
       description: "Tidies punctuation, capitals and hesitations on this PC. About 1 second per sentence on a modern processor.",
@@ -225,6 +237,7 @@ const state: AppState = {
       attribution: "Qwen2.5-0.5B-Instruct by the Qwen team, Alibaba Cloud, Apache License 2.0.",
       state: "available",
       downloaded: 0,
+      in_use: false,
     },
   ],
   text_engine: { state: "off" },
@@ -232,6 +245,7 @@ const state: AppState = {
   history_count: 3,
   update: null,
   touchup: { id: 0, phase: "", original: "", target: "", suggestion: "", error: null },
+  review: new URLSearchParams(location.search).has("review") ? { id: 1, original: "Hey so me and Sam was gonna send it Friday.", rewrite: "Sam and I were going to send it on Friday." } : null,
 };
 
 const now = Math.floor(Date.now() / 1000);

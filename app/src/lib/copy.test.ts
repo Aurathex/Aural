@@ -239,6 +239,12 @@ describe("writing and history wording", () => {
     for (const m of ["off", "light", "ai"] as const) {
       expect(hasJargon(cleanupText(m)), cleanupText(m)).toBe(false);
     }
+    const { slowPcWarning, STYLES } = await import("./copy");
+    expect(slowPcWarning(8_000)).toMatch(/little memory/);
+    expect(slowPcWarning(32_000)).not.toMatch(/little memory/);
+    expect(slowPcWarning(32_000)).toMatch(/slow or older PC/);
+    expect(STYLES.map((s) => s.id)).toEqual(["mine", "casual", "formal", "concise"]);
+    for (const s of STYLES) expect(hasJargon(s.desc), s.desc).toBe(false);
     expect(cleanupText("ai")).toMatch(/this PC/);
     expect(cleanupText("ai")).toMatch(/numbers/);
     for (const d of KEEP_OPTIONS) expect(keepText(d).length).toBeGreaterThan(2);

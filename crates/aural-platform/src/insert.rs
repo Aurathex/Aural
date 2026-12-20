@@ -731,6 +731,45 @@ mod win {
         Ok(())
     }
 
+    /// The focused app's own undo (Ctrl+Z).
+    pub fn send_undo() -> Result<()> {
+        release_modifiers()?;
+        send(&[
+            key(0xA2, false),
+            key(0x5A, false),
+            key(0x5A, true),
+            key(0xA2, true),
+        ])
+    }
+
+    /// Whether any of these virtual keys is held.
+    pub fn keys_down(keys: &[i32]) -> bool {
+        // SAFETY: no preconditions.
+        keys.iter().any(|&vk| unsafe { GetAsyncKeyState(vk) } < 0)
+    }
+
+    /// Whether a mouse button is down, or was pressed since the last call.
+    pub fn mouse_clicked() -> bool {
+        // Every button is read, so an old press on one is not reported later.
+        [0x01, 0x02, 0x04]
+            .iter()
+            // SAFETY: no preconditions.
+            .map(|&vk| unsafe { GetAsyncKeyState(vk) } != 0)
+            .fold(false, |any, hit| any | hit)
+    }
+
+    /// Ask Windows to bring `hwnd` forward and wait briefly; it may refuse.
+    pub fn focus_window(hwnd: isize) {
+        // SAFETY: Windows validates the HWND.
+        let _ = unsafe {
+            windows::Win32::UI::WindowsAndMessaging::SetForegroundWindow(HWND(hwnd as *mut _))
+        };
+        let deadline = Instant::now() + Duration::from_millis(300);
+        while foreground_window() != hwnd && Instant::now() < deadline {
+            std::thread::sleep(Duration::from_millis(10));
+        }
+    }
+
     pub fn send_mask_key() -> Result<()> {
         send(&[key(MASK_VK, false), key(MASK_VK, true)])
     }
@@ -2440,6 +2479,97 @@ mod tests {
                     String::from_utf16_lossy(&buf[..n as usize]),
                     "Before REVISED after"
                 );
+                Ok(())
+            })();
+            stop_tx.send(()).unwrap();
+            gui.join().unwrap();
+            restore_clipboard(&original).unwrap();
+            result.unwrap();
+        }
+
+        /// Ctrl+Alt+Z's steps against a real Windows edit box: type the rewrite, send
+        /// the app's undo, type the user's words; and a real click is noticed.
+        #[test]
+        #[ignore = "desktop focus integration; run explicitly on the interactive desktop"]
+        fn a_typed_rewrite_is_swapped_back_in_a_real_edit_box() {
+            use windows::core::w;
+            use windows::Win32::Foundation::HWND;
+            use windows::Win32::UI::Input::KeyboardAndMouse::{
+                SendInput, INPUT, INPUT_MOUSE, MOUSEEVENTF_LEFTDOWN, MOUSEEVENTF_LEFTUP,
+            };
+            use windows::Win32::UI::WindowsAndMessaging::*;
+            let _g = CLIPBOARD.lock().unwrap_or_else(|p| p.into_inner());
+            let original = snapshot_clipboard().unwrap();
+            let (tx, rx) = mpsc::channel();
+            let (stop_tx, stop_rx) = mpsc::channel::<()>();
+            let gui = std::thread::spawn(move || unsafe {
+                let target = CreateWindowExW(
+                    WINDOW_EX_STYLE(0),
+                    w!("EDIT"),
+                    w!(""),
+                    WINDOW_STYLE(0x10CF0004),
+                    100,
+                    100,
+                    600,
+                    200,
+                    None,
+                    None,
+                    None,
+                    None,
+                )
+                .unwrap();
+                let _ = SetForegroundWindow(target);
+                let _ = windows::Win32::UI::Input::KeyboardAndMouse::SetFocus(Some(target));
+                tx.send(target.0 as isize).unwrap();
+                while stop_rx.try_recv().is_err() {
+                    let mut msg = MSG::default();
+                    while PeekMessageW(&mut msg, None, 0, 0, PM_REMOVE).as_bool() {
+                        let _ = TranslateMessage(&msg);
+                        DispatchMessageW(&msg);
+                    }
+                    std::thread::sleep(Duration::from_millis(2));
+                }
+                let _ = DestroyWindow(target);
+            });
+            let target = rx.recv().unwrap();
+            let read = || {
+                let mut buf = [0u16; 256];
+                let n = unsafe { GetWindowTextW(HWND(target as *mut _), &mut buf) };
+                String::from_utf16_lossy(&buf[..n as usize])
+            };
+            let result = (|| -> anyhow::Result<()> {
+                let deadline = Instant::now() + Duration::from_secs(1);
+                while foreground_window() != target && Instant::now() < deadline {
+                    std::thread::sleep(Duration::from_millis(10));
+                }
+                anyhow::ensure!(foreground_window() == target, "editor did not get focus");
+                insert("The rewrite.", target).map_err(anyhow::Error::new)?;
+                std::thread::sleep(Duration::from_millis(300));
+                anyhow::ensure!(read() == "The rewrite.", "after typing: {:?}", read());
+                send_undo()?;
+                std::thread::sleep(Duration::from_millis(80));
+                insert("my own words", target).map_err(anyhow::Error::new)?;
+                std::thread::sleep(Duration::from_millis(300));
+                anyhow::ensure!(read() == "my own words", "after swap: {:?}", read());
+                let _ = mouse_clicked();
+                anyhow::ensure!(!mouse_clicked(), "a click was reported with none made");
+                let mut point = Default::default();
+                unsafe {
+                    GetCursorPos(&mut point)?;
+                    let _ = SetCursorPos(300, 200);
+                    let mut click = [INPUT::default(), INPUT::default()];
+                    for (input, flags) in click
+                        .iter_mut()
+                        .zip([MOUSEEVENTF_LEFTDOWN, MOUSEEVENTF_LEFTUP])
+                    {
+                        input.r#type = INPUT_MOUSE;
+                        input.Anonymous.mi.dwFlags = flags;
+                    }
+                    SendInput(&click, std::mem::size_of::<INPUT>() as i32);
+                    let _ = SetCursorPos(point.x, point.y);
+                }
+                std::thread::sleep(Duration::from_millis(50));
+                anyhow::ensure!(mouse_clicked(), "a real click was missed");
                 Ok(())
             })();
             stop_tx.send(()).unwrap();

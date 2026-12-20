@@ -1,0 +1,82 @@
+{
+ "model": "gemma4-e2b",
+ "threads": 8,
+ "load_s": 2.568839300001855,
+ "modes": {
+  "casual": {
+   "prefix_tokens": 180,
+   "prefix_s": 1.4629507999998168,
+   "rows": [
+    {
+     "in": "hey so me and sam was gonna send it friday",
+     "out": "Hey, so Sam and I were gonna send it Friday.",
+     "s": 1.7783427000031224,
+     "problems": []
+    },
+    {
+     "in": "um so i talked to the client this morning and they want the homepage redone by friday but they dont want to change the logo",
+     "out": "Um, so I talked to the client this morning and they want the homepage redone by Friday, but they don't want to change the logo.",
+     "s": 4.255504100001417,
+     "problems": [
+      "lost negation"
+     ]
+    },
+    {
+     "in": "can you check whether the invoice went out yesterday and if not send it today",
+     "out": "Can you check whether the invoice went out yesterday and if not, send it today?",
+     "s": 2.4189877999961027,
+     "problems": []
+    }
+   ]
+  },
+  "formal": {
+   "prefix_tokens": 166,
+   "prefix_s": 1.1071281999975326,
+   "rows": [
+    {
+     "in": "hey so me and sam was gonna send it friday",
+     "out": "Sam and I were going to send it on Friday.",
+     "s": 1.659029599999485,
+     "problems": []
+    },
+    {
+     "in": "um so i talked to the client this morning and they want the homepage redone by friday but they dont want to change the logo",
+     "out": "I spoke with the client this morning, and they want the homepage redone by Friday, but they do not want to change the logo.",
+     "s": 3.923519899995881,
+     "problems": []
+    },
+    {
+     "in": "can you check whether the invoice went out yesterday and if not send it today",
+     "out": "Please check whether the invoice was sent yesterday, and if it was not, please send it today.",
+     "s": 2.84191739999369,
+     "problems": []
+    }
+   ]
+  },
+  "concise": {
+   "prefix_tokens": 158,
+   "prefix_s": 1.1372850999978255,
+   "rows": [
+    {
+     "in": "hey so me and sam was gonna send it friday",
+     "out": "Sam and I were going to send it Friday.",
+     "s": 1.5493446000036784,
+     "problems": []
+    },
+    {
+     "in": "um so i talked to the client this morning and they want the homepage redone by friday but they dont want to change the logo",
+     "out": "The client wants the homepage redone by Friday, but they do not want to change the logo.",
+     "s": 2.917110700000194,
+     "problems": []
+    },
+    {
+     "in": "can you check whether the invoice went out yesterday and if not send it today",
+     "out": "Check if the invoice went out yesterday; if not, send it today.",
+     "s": 2.2208613000038895,
+     "problems": []
+    }
+   ]
+  }
+ },
+ "peak_mb": 1758.818304
+}

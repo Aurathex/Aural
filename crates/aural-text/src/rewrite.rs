@@ -123,7 +123,7 @@ fn content_words(s: &str) -> Vec<String> {
 }
 
 /// Strip what models wrap answers in: the tags they were given, quotes, whitespace.
-fn unwrap(answer: &str) -> &str {
+pub(crate) fn unwrap(answer: &str) -> &str {
     let a = answer.trim();
     let a = a.strip_prefix("<dictation>").unwrap_or(a);
     let a = a.strip_suffix("</dictation>").unwrap_or(a);
@@ -254,7 +254,7 @@ const NUMBER_WORDS: &[&str] = &[
 
 /// A protected token that is a number, amount, time or code like "b12" (may change when
 /// numbers may), rather than a link, address, path or code.
-fn is_number_like(token: &str) -> bool {
+pub(crate) fn is_number_like(token: &str) -> bool {
     token.chars().any(|c| c.is_ascii_digit())
         && !token.contains("://")
         && !token.contains(['@', '/', '\\', '`', '_', '=', '#'])

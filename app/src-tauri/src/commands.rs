@@ -52,6 +52,14 @@ pub fn pause_hotkey(app: State<'_, Arc<App>>, paused: bool) {
     }
 }
 
+/// Take what the settings window sent, except the speech model choice.
+fn apply_window_save(current: &mut Settings, incoming: Settings) {
+    let mut stt = current.stt.clone();
+    stt.idle_unload_minutes = incoming.stt.idle_unload_minutes;
+    *current = incoming;
+    current.stt = stt;
+}
+
 #[tauri::command]
 pub fn save_settings(app: State<'_, Arc<App>>, settings: Settings) -> Res<AppStateDto> {
     let chord = Chord::parse(&settings.hotkey.keys).map_err(err)?;
@@ -82,12 +90,8 @@ pub fn save_settings(app: State<'_, Arc<App>>, settings: Settings) -> Res<AppSta
     // The model is chosen with use_variant (or switched automatically); a settings save
     // from the window may carry an older choice, so it never changes the model.
     let keep_days = settings.history.keep_days;
-    app.update_settings(|s| {
-        let stt = s.stt.clone();
-        *s = settings;
-        s.stt = stt;
-    })
-    .map_err(err)?;
+    app.update_settings(|s| apply_window_save(s, settings))
+        .map_err(err)?;
     if old.history.keep_days != keep_days {
         let _ = lock(&app.history).prune(keep_days, crate::text::now());
     }
@@ -494,9 +498,8 @@ pub fn download_text_model(app: State<'_, Arc<App>>, id: String) -> Res<AppState
         lock(&app2.cancels).remove(&entry.id);
         match result {
             Ok(()) => {
-                if app2.settings().text.ai_model.is_none() {
-                    let _ = app2.update_settings(|s| s.text.ai_model = Some(entry.id.clone()));
-                }
+                // Downloading a writing helper is choosing it.
+                let _ = app2.update_settings(|s| s.text.ai_model = Some(entry.id.clone()));
                 crate::text::reload_text_engine(&app2);
             }
             Err(DownloadError::Cancelled) => {}
@@ -507,6 +510,17 @@ pub fn download_text_model(app: State<'_, Arc<App>>, id: String) -> Res<AppState
         }
         app2.broadcast();
     });
+    Ok(app.snapshot())
+}
+
+#[tauri::command]
+pub fn use_text_model(app: State<'_, Arc<App>>, id: String) -> Res<AppStateDto> {
+    if app.text_catalog.get(&id).is_none() {
+        return Err(format!("unknown text model {id}"));
+    }
+    app.update_settings(|s| s.text.ai_model = Some(id))
+        .map_err(err)?;
+    crate::text::reload_text_engine(&app);
     Ok(app.snapshot())
 }
 
@@ -573,4 +587,23 @@ pub fn stats_reset(app: State<'_, Arc<App>>) -> Res<()> {
     let mut s = lock(&app.stats);
     *s = Default::default();
     s.save(&app.paths.stats_file()).map_err(err)
+}
+
+#[cfg(test)]
+mod window_save_tests {
+    use super::*;
+
+    #[test]
+    fn the_idle_time_is_saved_but_an_older_model_choice_is_not() {
+        let mut current = Settings::default();
+        current.stt.active_model = Some("chosen".into());
+        let mut incoming = Settings::default();
+        incoming.stt.active_model = Some("stale".into());
+        incoming.stt.idle_unload_minutes = 1;
+        incoming.text.touchup = false;
+        apply_window_save(&mut current, incoming);
+        assert_eq!(current.stt.active_model.as_deref(), Some("chosen"));
+        assert_eq!(current.stt.idle_unload_minutes, 1);
+        assert!(!current.text.touchup);
+    }
 }

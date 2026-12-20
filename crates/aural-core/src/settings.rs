@@ -169,6 +169,21 @@ pub enum CleanupMode {
     Ai,
 }
 
+/// How AI tidy-up writes.
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Deserialize, Default)]
+#[serde(rename_all = "snake_case")]
+pub enum AiStyle {
+    /// Keep your own words (the reword switches say what may change).
+    #[default]
+    Mine,
+    /// Fix mistakes, stay relaxed.
+    Casual,
+    /// Professional: complete sentences, no slang.
+    Formal,
+    /// Short and clear.
+    Concise,
+}
+
 #[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
 #[serde(default)]
 pub struct TextSettings {
@@ -183,6 +198,10 @@ pub struct TextSettings {
     pub ai_reword_words: bool,
     /// AI cleanup may rewrite numbers ("one hundred and eighty dollars" → "$180").
     pub ai_reword_numbers: bool,
+    /// How AI cleanup writes.
+    pub ai_style: AiStyle,
+    /// Show each AI rewrite for approval before it is typed.
+    pub review_rewrite: bool,
 }
 
 impl Default for TextSettings {
@@ -194,6 +213,8 @@ impl Default for TextSettings {
             ai_model: None,
             ai_reword_words: false,
             ai_reword_numbers: false,
+            ai_style: AiStyle::Mine,
+            review_rewrite: false,
         }
     }
 }
@@ -329,6 +350,17 @@ mod tests {
         assert!(old.text.touchup);
         let disabled: Settings = serde_json::from_str(r#"{"text":{"touchup":false}}"#).unwrap();
         assert!(!disabled.text.touchup);
+    }
+
+    #[test]
+    fn style_and_review_are_off_for_new_and_older_settings_files() {
+        let old: TextSettings = serde_json::from_str(r#"{"cleanup":"ai"}"#).unwrap();
+        for s in [Settings::default().text, old] {
+            assert_eq!(s.ai_style, AiStyle::Mine);
+            assert!(!s.review_rewrite);
+        }
+        let on: TextSettings = serde_json::from_str(r#"{"ai_style":"formal"}"#).unwrap();
+        assert_eq!(on.ai_style, AiStyle::Formal);
     }
 
     #[test]

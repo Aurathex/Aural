@@ -7,6 +7,7 @@ pub mod hwtest;
 pub mod io;
 pub mod live;
 pub mod pill;
+pub mod rewrite_review;
 pub mod shell;
 pub mod sounds;
 pub mod state;
@@ -120,6 +121,7 @@ fn start(handle: &tauri::AppHandle) -> anyhow::Result<()> {
         text_catalog: aural_models::text::TextCatalog::builtin(),
         text_engine: Default::default(),
         touchup: Default::default(),
+        rewrites: Default::default(),
         text_downloads: Mutex::new(HashMap::new()),
     });
     handle.manage(app.clone());
@@ -195,6 +197,7 @@ fn start(handle: &tauri::AppHandle) -> anyhow::Result<()> {
     }
 
     touchup::start_shortcut(&app);
+    rewrite_review::start_shortcut(&app);
     app.reload_engine();
     text::reload_text_engine(&app);
     hwtest::spawn_runner(&app);
@@ -208,7 +211,7 @@ fn start(handle: &tauri::AppHandle) -> anyhow::Result<()> {
     Ok(())
 }
 
-/// Frees the speech model's memory after the chosen idle time (Models page); the
+/// Frees the speech and writing models' memory after the chosen idle time (Models page); the
 /// next hotkey press loads it again while you speak.
 fn spawn_idle_unloader(app: &Arc<state::App>) {
     let app = app.clone();
@@ -222,6 +225,16 @@ fn spawn_idle_unloader(app: &Arc<state::App>) {
                 && app.engine.sleep()
             {
                 aural_core::diag::event("engine_sleep", &[("idle_min", &minutes)]);
+                app.broadcast();
+            }
+            if app.text_engine.loaded_model().is_some()
+                && aural_core::settings::should_unload_idle(
+                    app.text_engine.idle_secs(),
+                    minutes,
+                    in_use,
+                )
+            {
+                app.text_engine.unload();
                 app.broadcast();
             }
         });
@@ -288,6 +301,8 @@ pub fn run() {
             commands::reset_learning,
             commands::download_text_model,
             commands::remove_text_model,
+            commands::use_text_model,
+            rewrite_review::resolve_review,
             commands::history_search,
             commands::history_delete,
             commands::history_clear,

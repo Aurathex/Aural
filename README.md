@@ -19,6 +19,14 @@ transcribed **on your own PC** and typed into whatever app you're using.
 - Optional tidy-up on your PC (light rules, or a writing helper model you choose to
   download), a personal dictionary, settings per app, and a searchable history with
   statistics that never leave your PC.
+- AI tidy-up can keep your words or rewrite in a casual, formal or concise style. You can
+  check each rewrite before it is typed (off by default), press **Ctrl + Alt + Z** within
+  30 seconds to put your own words back, and see every change in History.
+
+> **Slow or older PCs:** turning speech into text and rewriting it both run on your PC.
+> Expect long waits, other programs lagging, or the rewrite being skipped. The larger
+> writing helper is a 3.6 GB download and takes a few seconds per sentence even on a fast
+> processor. Use Light tidy-up or Off if that happens.
 
 ## Download Aural
 
@@ -26,8 +34,8 @@ The **only** official download is the Releases page of the official repository:
 <https://github.com/Aurathex/Aural/releases>
 
 1. Open the latest release (currently
-   [Aural 0.3.5](https://github.com/Aurathex/Aural/releases/tag/v0.3.5)).
-2. Under **Assets**, download **`Aural_0.3.5_x64-setup.exe`** (the Windows installer,
+   [Aural 0.3.6](https://github.com/Aurathex/Aural/releases/tag/v0.3.6)).
+2. Under **Assets**, download **`Aural_0.3.6_x64-setup.exe`** (the Windows installer,
    64-bit; for a newer release the version number in the name changes).
 
 Aural runs on 64-bit Windows 10 (version 1809 or later) and Windows 11. It isn't in the
@@ -66,7 +74,7 @@ Aural's first releases are **not code-signed**. What that means for you:
    on the same release page:
 
    ```powershell
-   Get-FileHash .\Aural_0.3.5_x64-setup.exe -Algorithm SHA256
+   Get-FileHash .\Aural_0.3.6_x64-setup.exe -Algorithm SHA256
    ```
 
 3. **Build provenance.** Each release installer is built by the repository's public
@@ -75,7 +83,7 @@ Aural's first releases are **not code-signed**. What that means for you:
    what that workflow built, and from which commit:
 
    ```powershell
-   gh attestation verify .\Aural_0.3.5_x64-setup.exe --repo Aurathex/Aural
+   gh attestation verify .\Aural_0.3.6_x64-setup.exe --repo Aurathex/Aural
    ```
 
 ### Inspect it yourself, or ask an AI coding agent to
@@ -94,7 +102,7 @@ Worth looking at:
 | Keyboard hook, clipboard and text insertion | `crates/aural-platform/src/` |
 | Third-party licenses | `THIRD_PARTY_NOTICES.md` |
 
-A prompt you could use: *"Review github.com/Aurathex/Aural at tag v0.3.5. Check what the
+A prompt you could use: *"Review github.com/Aurathex/Aural at tag v0.3.6. Check what the
 installer and uninstaller change on my PC, every network request the app can make,
 where speech models are downloaded from and how they are verified, how the keyboard
 hook and clipboard are used, and whether the release workflow could ship anything other
@@ -103,7 +111,7 @@ guarantee.
 
 ## Install
 
-1. Double-click **`Aural_0.3.5_x64-setup.exe`**. If Windows SmartScreen warns you, see
+1. Double-click **`Aural_0.3.6_x64-setup.exe`**. If Windows SmartScreen warns you, see
    [The installer is not code-signed](#the-installer-is-not-code-signed) above.
 2. Follow the installer. It installs Aural **for your Windows user only** and doesn't
    need administrator rights. The default folder is `%LOCALAPPDATA%\Aural`.
@@ -180,6 +188,22 @@ Modification and redistribution are allowed for permitted noncommercial purposes
 Commercial use requires separate permission from Aurathex. See [licensing](docs/LICENSING.md).
 Speech models and
 third-party components keep their own licenses ([THIRD_PARTY_NOTICES.md](THIRD_PARTY_NOTICES.md)).
+
+## What is new in 0.3.6
+
+- **Writing styles.** With AI tidy-up on, keep your own words (the default, as before)
+  or have them rewritten as **Casual**, **Formal** or **Concise**.
+- **A better writing helper.** Gemma 4 E2B, an optional 3.6 GB download that uses about
+  2 GB of memory on the processor. The small helper still works.
+- **Check before typing** (off by default): see your words beside the rewrite and choose.
+- **See and undo.** History marks what changed. **Ctrl + Alt + Z** within 30 seconds puts
+  your own words back; after you type or click, or in a terminal, it copies them instead.
+- **Fixed:** "Free memory when not dictating" was never saved. The writing helper now
+  frees its memory when idle too.
+
+A rewrite can still change meaning or add a word or two, so check important messages.
+Slow PCs will have long waits. For validation and limitations see
+[0.3.6 readiness](docs/release/v0.3.6-readiness.md).
 
 ## What is new in 0.3.5
 

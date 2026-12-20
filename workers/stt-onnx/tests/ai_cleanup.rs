@@ -95,7 +95,14 @@ fn ai_cleanup_model_comparison() {
                 )
                 .unwrap_or_else(|e| format!("<error {e}>"));
             times.push(t.elapsed().as_millis());
-            match aural_text::accept_rewrite(&prepared, &answer, &[], false, allow) {
+            match aural_text::accept_rewrite(
+                &prepared,
+                &answer,
+                &[],
+                false,
+                allow,
+                Default::default(),
+            ) {
                 Ok(text) => {
                     accepted += 1;
                     let changed = text != prepared;
@@ -151,7 +158,14 @@ fn ai_cleanup_battery_through_the_worker() {
             .unwrap();
         let ms = t.elapsed().as_millis();
         total_ms += ms;
-        match aural_text::accept_rewrite(&prepared, &answer, &[], false, Default::default()) {
+        match aural_text::accept_rewrite(
+            &prepared,
+            &answer,
+            &[],
+            false,
+            Default::default(),
+            Default::default(),
+        ) {
             Ok(text) => {
                 accepted += 1;
                 eprintln!("{ms:>5} ms  OK   {text}");

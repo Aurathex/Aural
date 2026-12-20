@@ -18,6 +18,8 @@ export interface Settings {
     ai_model: string | null;
     ai_reword_words: boolean;
     ai_reword_numbers: boolean;
+    ai_style: AiStyle;
+    review_rewrite: boolean;
   };
   apps: AppProfile[];
   history: { enabled: boolean; keep_days: number; stats: boolean };
@@ -26,6 +28,14 @@ export interface Settings {
 }
 
 export type CleanupMode = "off" | "light" | "ai";
+export type AiStyle = "mine" | "casual" | "formal" | "concise";
+
+/** An AI rewrite waiting for approval. */
+export interface Review {
+  id: number;
+  original: string;
+  rewrite: string;
+}
 export type PasteShortcut = "ctrl_v" | "ctrl_shift_v" | "shift_insert";
 
 /** Settings for one app by program file; null follows the general settings. */
@@ -64,6 +74,8 @@ export interface TextModelStatus {
   attribution: string;
   state: "available" | "downloading" | "installed";
   downloaded: number;
+  /** The model AI tidy-up and touch-up use now. */
+  in_use: boolean;
 }
 
 export type TextEngineStatus =
@@ -174,6 +186,7 @@ export interface AppState {
   recent_apps: string[];
   history_count: number;
   touchup: TouchupPreview;
+  review: Review | null;
   /** A newer Aural release found by the opt-in update check. */
   update: { version: string; summary: string } | null;
 }

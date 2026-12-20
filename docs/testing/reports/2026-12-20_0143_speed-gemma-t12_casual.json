@@ -1,0 +1,38 @@
+{
+ "model": "speed-gemma-t12",
+ "threads": 12,
+ "load_s": 2.6187769000025582,
+ "modes": {
+  "casual": {
+   "prefix_tokens": 180,
+   "prefix_s": 1.3552846000020509,
+   "rows": [
+    {
+     "in": "hey so me and sam was gonna send it friday",
+     "out": "Hey, so Sam and I were gonna send it Friday.",
+     "s": 1.7388157000023057,
+     "problems": []
+    },
+    {
+     "in": "um so i talked to the client this morning and they want the homepage redone by friday but they dont want to change the logo",
+     "out": "Um, so I talked to the client this morning and they want the homepage redone by Friday, but they don't want to change the logo.",
+     "s": 3.793004099999962,
+     "problems": []
+    },
+    {
+     "in": "can you check whether the invoice went out yesterday and if not send it today",
+     "out": "Can you check whether the invoice went out yesterday and if not, send it today?",
+     "s": 2.2366642000051797,
+     "problems": []
+    },
+    {
+     "in": "i dont think we should merge this until the tests pass",
+     "out": "I don't think we should merge this until the tests pass.",
+     "s": 1.9097922000000835,
+     "problems": []
+    }
+   ]
+  }
+ },
+ "peak_mb": 1742.041088
+}

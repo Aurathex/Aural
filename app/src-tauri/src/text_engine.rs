@@ -7,7 +7,7 @@ use serde::Serialize;
 use std::path::PathBuf;
 use std::sync::atomic::{AtomicU64, Ordering};
 use std::sync::Mutex;
-use std::time::Duration;
+use std::time::{Duration, Instant};
 
 #[derive(Debug, Clone, PartialEq, Eq, Serialize)]
 #[serde(tag = "state", rename_all = "snake_case")]
@@ -23,6 +23,8 @@ pub struct TextHost {
     killer: Mutex<Option<WorkerKiller>>,
     status: Mutex<TextStatus>,
     generation: AtomicU64,
+    /// Last load or rewrite, for freeing memory when idle.
+    used: Mutex<Instant>,
 }
 
 impl Default for TextHost {
@@ -32,6 +34,7 @@ impl Default for TextHost {
             killer: Mutex::new(None),
             status: Mutex::new(TextStatus::Off),
             generation: AtomicU64::new(0),
+            used: Mutex::new(Instant::now()),
         }
     }
 }
@@ -55,7 +58,7 @@ pub fn replace_after(e: &ClientError) -> bool {
 }
 
 /// How long a rewrite may take before the light result is used instead.
-pub const REWRITE_TIMEOUT: Duration = Duration::from_secs(12);
+pub const REWRITE_TIMEOUT: Duration = Duration::from_secs(20);
 
 impl TextHost {
     pub fn status(&self) -> TextStatus {
@@ -78,6 +81,16 @@ impl TextHost {
         }
     }
 
+    fn touch(&self) {
+        if let Ok(mut u) = self.used.lock() {
+            *u = Instant::now();
+        }
+    }
+
+    pub fn idle_secs(&self) -> u64 {
+        self.used.lock().map_or(0, |u| u.elapsed().as_secs())
+    }
+
     pub fn unload(&self) {
         self.generation.fetch_add(1, Ordering::SeqCst);
         if let Some(k) = self.killer.lock().ok().and_then(|mut g| g.take()) {
@@ -91,6 +104,7 @@ impl TextHost {
 
     /// Start a worker and load `dir` (blocking; call off the UI thread).
     pub fn load(&self, model: &str, dir: PathBuf) {
+        self.touch();
         let generation = self.generation.fetch_add(1, Ordering::SeqCst) + 1;
         if let Some(k) = self.killer.lock().ok().and_then(|mut g| g.take()) {
             k.kill();
@@ -130,6 +144,7 @@ impl TextHost {
     /// Explicit selected-text editing reports failures instead of silently falling back.
     pub fn touchup(&self, text: &str) -> Result<String, String> {
         use aural_text::rewrite;
+        self.touch();
         let mut guard = self
             .client
             .lock()
@@ -137,7 +152,7 @@ impl TextHost {
         let client = guard
             .as_mut()
             .ok_or("Download the writing helper and wait until it is ready in Writing settings.")?;
-        let deadline = std::time::Instant::now() + Duration::from_secs(60);
+        let deadline = Instant::now() + Duration::from_secs(60);
         let result = (|| {
             let mut output = String::new();
             for part in rewrite::touchup_parts(text) {
@@ -146,7 +161,7 @@ impl TextHost {
                     output.push_str(part);
                     continue;
                 }
-                let remaining = deadline.saturating_duration_since(std::time::Instant::now());
+                let remaining = deadline.saturating_duration_since(Instant::now());
                 if remaining.is_zero() {
                     return Err(ClientError::Timeout);
                 }
@@ -197,15 +212,39 @@ impl TextHost {
     /// The model's rewrite of `text`, or None when no model is ready or it failed. After
     /// a timeout or crash the worker is stopped and the status set to Off, so the next
     /// `reload_text_engine` starts a fresh one.
-    pub fn rewrite(&self, text: &str, allow: aural_text::rewrite::Allow) -> Option<String> {
-        use aural_text::rewrite;
+    pub fn rewrite(
+        &self,
+        text: &str,
+        allow: aural_text::rewrite::Allow,
+        style: aural_core::settings::AiStyle,
+    ) -> Option<String> {
+        use aural_core::settings::AiStyle;
+        use aural_text::{rewrite, style as styles};
+        let (system, examples, tokens) = match style {
+            AiStyle::Mine => (
+                rewrite::system(allow),
+                rewrite::examples_for(allow),
+                rewrite::max_tokens(text),
+            ),
+            _ => (
+                styles::system(style),
+                styles::examples(style),
+                styles::max_tokens(text),
+            ),
+        };
+        self.touch();
+        // Woken by this dictation: give the load a moment rather than skip the rewrite.
+        let deadline = Instant::now() + Duration::from_secs(10);
+        while matches!(self.status(), TextStatus::Loading { .. }) && Instant::now() < deadline {
+            std::thread::sleep(Duration::from_millis(50));
+        }
         let mut guard = self.client.lock().ok()?;
         let client = guard.as_mut()?;
         let result = client.generate(
-            &rewrite::system(allow),
-            &rewrite::examples_for(allow),
+            &system,
+            &examples,
             &rewrite::user_prompt(text),
-            rewrite::max_tokens(text),
+            tokens,
             REWRITE_TIMEOUT,
         );
         match result {
@@ -302,5 +341,110 @@ mod touchup_integration {
         );
         assert!(suggestion.to_lowercase().contains("bus"));
         host.unload();
+    }
+}
+
+/// Real audio through the real speech worker, Aural's text pipeline and the real writing
+/// helper: everything a dictation does except the microphone and the keystrokes.
+/// AURAL_E2E_WAVS (16 kHz mono .wav, each with its .txt), AURAL_E2E_STT (a whisper
+/// .bin), AURAL_E2E_LLMS (name=folder;...). Workers sit next to the test's parent folder.
+#[cfg(test)]
+mod end_to_end {
+    use super::*;
+    use aural_core::settings::{AiStyle, CleanupMode, Settings};
+
+    fn pcm(path: &std::path::Path) -> Vec<f32> {
+        let bytes = std::fs::read(path).unwrap();
+        let data = bytes.windows(4).position(|w| w == b"data").unwrap() + 8;
+        let (samples, _) = bytes[data..].as_chunks::<2>();
+        samples
+            .iter()
+            .map(|&b| f32::from(i16::from_le_bytes(b)) / 32768.0)
+            .collect()
+    }
+
+    fn worker(name: &str) -> SttClient {
+        let exe = std::env::current_exe().unwrap();
+        SttClient::spawn(WorkerSpec {
+            exe: exe.parent().unwrap().parent().unwrap().join(name),
+            args: vec![],
+        })
+        .unwrap()
+    }
+
+    #[test]
+    #[ignore = "needs speech and writing models; see the module comment"]
+    fn spoken_audio_is_typed_in_every_style() {
+        let wavs = PathBuf::from(std::env::var("AURAL_E2E_WAVS").unwrap());
+        let mut stt = worker("aural-stt-ggml.exe");
+        stt.load(
+            PathBuf::from(std::env::var("AURAL_E2E_STT").unwrap()),
+            aural_engines::Engine::Whisper,
+            aural_engines::Backend::Cpu,
+            8,
+            Duration::from_secs(120),
+        )
+        .unwrap();
+        let mut files: Vec<_> = std::fs::read_dir(&wavs)
+            .unwrap()
+            .map(|e| e.unwrap().path())
+            .filter(|p| p.extension().is_some_and(|x| x == "wav"))
+            .collect();
+        files.sort();
+        let heard: Vec<(String, String)> = files
+            .iter()
+            .map(|f| {
+                let said = std::fs::read_to_string(f.with_extension("txt")).unwrap();
+                let got = stt.transcribe(&pcm(f), Duration::from_secs(120)).unwrap();
+                (said.trim().to_owned(), got.trim().to_owned())
+            })
+            .collect();
+        for (said, got) in &heard {
+            println!("SPOKEN {said}\nHEARD  {got}");
+        }
+        for spec in std::env::var("AURAL_E2E_LLMS").unwrap().split(';') {
+            let (name, dir) = spec.split_once('=').unwrap();
+            let host = TextHost::default();
+            let mut client = worker("aural-stt-onnx.exe");
+            let label = client
+                .load_text(PathBuf::from(dir), 8, Duration::from_secs(300))
+                .unwrap();
+            *host.killer.lock().unwrap() = Some(client.killer());
+            *host.client.lock().unwrap() = Some(client);
+            host.set(TextStatus::Ready {
+                model: name.into(),
+                label,
+            });
+            for style in [
+                AiStyle::Mine,
+                AiStyle::Casual,
+                AiStyle::Formal,
+                AiStyle::Concise,
+            ] {
+                let mut s = Settings::default();
+                s.text.cleanup = CleanupMode::Ai;
+                s.text.ai_style = style;
+                for (_, got) in &heard {
+                    let started = Instant::now();
+                    let mut answer = None;
+                    let p = crate::text::polish(&s, &Default::default(), "", got, |t, a, st| {
+                        answer = host.rewrite(t, a, st);
+                        answer.clone()
+                    });
+                    println!(
+                        "ROW|{name}|{style:?}|{}|{}|{}|{}",
+                        started.elapsed().as_millis(),
+                        p.rewritten,
+                        p.text,
+                        if p.rewritten {
+                            String::new()
+                        } else {
+                            answer.unwrap_or_default().replace('\n', " ")
+                        },
+                    );
+                }
+            }
+            host.unload();
+        }
     }
 }

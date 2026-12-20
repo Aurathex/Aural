@@ -1,0 +1,40 @@
+{
+ "model": "speed-qwen-t8",
+ "threads": 8,
+ "load_s": 2.4748430000036024,
+ "modes": {
+  "casual": {
+   "prefix_tokens": 178,
+   "prefix_s": 0.3157763999988674,
+   "rows": [
+    {
+     "in": "hey so me and sam was gonna send it friday",
+     "out": "Hey, so Sam and I were gonna send it Friday.",
+     "s": 0.5006021000008332,
+     "problems": []
+    },
+    {
+     "in": "um so i talked to the client this morning and they want the homepage redone by friday but they dont want to change the logo",
+     "out": "So, I talked to the client this morning and they want the homepage redone by Friday, but they don't want to change the logo.",
+     "s": 1.1379989000051864,
+     "problems": []
+    },
+    {
+     "in": "can you check whether the invoice went out yesterday and if not send it today",
+     "out": "Sure, I can check whether the invoice went out yesterday and if not, send it today.",
+     "s": 0.7616659000050277,
+     "problems": [
+      "replied"
+     ]
+    },
+    {
+     "in": "i dont think we should merge this until the tests pass",
+     "out": "I don't think we should merge this until the tests pass.",
+     "s": 0.5398586000010255,
+     "problems": []
+    }
+   ]
+  }
+ },
+ "peak_mb": 1995.93984
+}

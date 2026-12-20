@@ -3,7 +3,7 @@
 //! `aural_text`; this module applies the user's settings and the app in front.
 
 use crate::state::{lock, App};
-use aural_core::settings::{CleanupMode, Settings};
+use aural_core::settings::{AiStyle, CleanupMode, Settings};
 use aural_text::profile::{self, Effective};
 use aural_text::rewrite::Allow;
 use aural_text::Words;
@@ -16,6 +16,8 @@ pub struct Polished {
     pub cleaned: bool,
     /// The model's rewrite was used.
     pub rewritten: bool,
+    /// The user's own words (light tidy-up), when the rewrite replaced them.
+    pub original: Option<String>,
     pub effective: Effective,
 }
 
@@ -27,7 +29,7 @@ pub fn polish(
     words: &Words,
     app: &str,
     raw: &str,
-    rewrite: impl FnOnce(&str, Allow) -> Option<String>,
+    rewrite: impl FnOnce(&str, Allow, AiStyle) -> Option<String>,
 ) -> Polished {
     let allow = Allow {
         words: settings.text.ai_reword_words,
@@ -39,12 +41,22 @@ pub fn polish(
     let dictionary_only =
         aural_text::prepare(raw, &words.entries, effective.dictionary, CleanupMode::Off);
     let mut rewritten = false;
+    let mut original = None;
     let text = if effective.cleanup == CleanupMode::Ai && !prepared.trim().is_empty() {
-        match rewrite(&prepared, allow).map(|a| {
-            aural_text::accept_rewrite(&prepared, &a, &words.entries, effective.dictionary, allow)
+        let style = settings.text.ai_style;
+        match rewrite(&prepared, allow, style).map(|a| {
+            aural_text::accept_rewrite(
+                &prepared,
+                &a,
+                &words.entries,
+                effective.dictionary,
+                allow,
+                style,
+            )
         }) {
             Some(Ok(t)) => {
                 rewritten = true;
+                original = (t != prepared).then(|| prepared.clone());
                 t
             }
             _ => prepared,
@@ -56,6 +68,7 @@ pub fn polish(
         cleaned: text != dictionary_only,
         text,
         rewritten,
+        original,
         effective,
     }
 }
@@ -120,19 +133,21 @@ pub fn record(app: &Arc<App>, raw: &str, text: &str, s: &Session) {
     }
 }
 
+/// Whether AI tidy-up is on, generally or for any app.
+pub fn uses_ai(s: &Settings) -> bool {
+    s.text.cleanup == CleanupMode::Ai || s.apps.iter().any(|p| p.cleanup == Some(CleanupMode::Ai))
+}
+
 /// Load or unload the AI cleanup model to match the settings (off the UI thread).
 pub fn reload_text_engine(app: &Arc<App>) {
     let s = app.settings();
-    let wanted = s.text.touchup
-        || s.text.cleanup == CleanupMode::Ai
-        || s.apps.iter().any(|p| p.cleanup == Some(CleanupMode::Ai));
-    let model = s
-        .text
-        .ai_model
-        .clone()
-        .or_else(|| app.text_catalog.models.first().map(|m| m.id.clone()))
-        .and_then(|id| app.text_catalog.get(&id).cloned())
-        .filter(|m| aural_models::text::is_installed(&app.paths.text_models_dir(), m));
+    let wanted = s.text.touchup || uses_ai(&s);
+    let model = app
+        .text_catalog
+        .preferred(s.text.ai_model.as_deref(), |m| {
+            aural_models::text::is_installed(&app.paths.text_models_dir(), m)
+        })
+        .cloned();
     match (wanted, model) {
         (true, Some(m)) => {
             if !crate::text_engine::needs_load(&app.text_engine.status(), &m.id) {
@@ -196,7 +211,7 @@ mod tests {
             &words(),
             "",
             "um aura thex",
-            |_, _| panic!("no model call"),
+            |_, _, _| panic!("no model call"),
         );
         assert_eq!(p.text, "um Aurathex");
         assert!(!p.cleaned && !p.rewritten);
@@ -209,7 +224,7 @@ mod tests {
             &words(),
             "",
             "um, aura thex rocks",
-            |_, _| panic!("no model call"),
+            |_, _, _| panic!("no model call"),
         );
         assert_eq!(p.text, "Aurathex rocks");
         assert!(p.cleaned);
@@ -222,7 +237,7 @@ mod tests {
             &words(),
             "",
             "the meeting is at 3pm",
-            |t, _| {
+            |t, _, _| {
                 assert_eq!(t, "The meeting is at 3pm.");
                 Some("The meeting is at 3pm.".into())
             },
@@ -238,13 +253,17 @@ mod tests {
             &words(),
             "",
             "the meeting is at 3pm",
-            |_, _| Some("The meeting is at 4pm.".into()),
+            |_, _, _| Some("The meeting is at 4pm.".into()),
         );
         assert_eq!(changed.text, "The meeting is at 3pm.");
         assert!(!changed.rewritten);
-        let none = polish(&settings(CleanupMode::Ai), &words(), "", "um hi", |_, _| {
-            None
-        });
+        let none = polish(
+            &settings(CleanupMode::Ai),
+            &words(),
+            "",
+            "um hi",
+            |_, _, _| None,
+        );
         assert_eq!(none.text, "Hi");
     }
 
@@ -256,16 +275,20 @@ mod tests {
             &words(),
             "",
             "um so the meeting is at 3pm",
-            |t, _| {
+            |t, _, _| {
                 calls.push(t.to_owned());
                 None
             },
         );
         assert_eq!(calls, vec!["So the meeting is at 3pm.".to_string()]);
         assert_eq!(p.text, "So the meeting is at 3pm.");
-        let p = polish(&settings(CleanupMode::Ai), &words(), "", "um uh", |_, _| {
-            panic!("no model call for nothing")
-        });
+        let p = polish(
+            &settings(CleanupMode::Ai),
+            &words(),
+            "",
+            "um uh",
+            |_, _, _| panic!("no model call for nothing"),
+        );
         assert_eq!(p.text, "");
     }
 
@@ -279,7 +302,7 @@ mod tests {
             &words(),
             "",
             "me and him was gonna pay 180 dollars",
-            |_, allow| {
+            |_, allow, _| {
                 assert_eq!(allow, Allow::default());
                 Some(reword.into())
             },
@@ -293,7 +316,7 @@ mod tests {
             &words(),
             "",
             "me and him was gonna pay 180 dollars",
-            |_, allow| {
+            |_, allow, _| {
                 assert!(allow.words && allow.numbers);
                 Some(reword.into())
             },
@@ -307,9 +330,22 @@ mod tests {
             &words(),
             "",
             "me and him was gonna pay 180 dollars",
-            |_, _| Some(reword.into()),
+            |_, _, _| Some(reword.into()),
         );
         assert!(!p.rewritten);
+    }
+
+    #[test]
+    fn a_style_reaches_the_model_and_its_own_check() {
+        let mut s = settings(CleanupMode::Ai);
+        s.text.ai_style = AiStyle::Formal;
+        let p = polish(&s, &words(), "", "i cant make it today", |_, _, style| {
+            assert_eq!(style, AiStyle::Formal);
+            Some("I cannot attend today.".into())
+        });
+        assert_eq!(p.text, "I cannot attend today.");
+        assert!(p.rewritten);
+        assert_eq!(p.original.as_deref(), Some("I cant make it today."));
     }
 
     #[test]
@@ -326,7 +362,7 @@ mod tests {
                 &words(),
                 "Code.exe",
                 "um run the tests again",
-                |_, _| panic!("{mode:?} must not call the model"),
+                |_, _, _| panic!("{mode:?} must not call the model"),
             );
             let want = if mode == CleanupMode::Off {
                 "um run the tests again"
@@ -352,7 +388,7 @@ mod tests {
             &words(),
             "windowsterminal.exe",
             "um git status aura thex",
-            |_, _| None,
+            |_, _, _| None,
         );
         assert_eq!(p.text, "um git status aura thex");
         let p = polish(
@@ -360,7 +396,7 @@ mod tests {
             &words(),
             "notepad.exe",
             "um git status aura thex",
-            |_, _| None,
+            |_, _, _| None,
         );
         assert_eq!(p.text, "Git status Aurathex.");
     }

@@ -45,6 +45,21 @@ const MASK_VK: u16 = 0xE8;
 static CURRENT_HOOK: AtomicIsize = AtomicIsize::new(0);
 /// Keyboard events the hook callback has seen.
 static HOOK_KEYS: AtomicU64 = AtomicU64::new(0);
+/// Keys the user pressed that can change text (not modifiers, not injected).
+static TYPED_KEYS: AtomicU64 = AtomicU64::new(0);
+
+/// How many such keys have been pressed since Aural started. A change means the user
+/// has typed since it was last read.
+pub fn keys_typed() -> u64 {
+    TYPED_KEYS.load(Ordering::Relaxed)
+}
+
+/// Shift, Ctrl, Alt, Win and the mask key change no text on their own, and Z held with
+/// Ctrl and Alt is Aural's own undo shortcut.
+fn changes_text(vk: u16, ctrl_alt: bool) -> bool {
+    !matches!(vk, 0x10..=0x12 | 0x5B | 0x5C | 0xA0..=0xA5 | MASK_VK) && !(vk == 0x5A && ctrl_alt)
+}
+
 /// The key that cancelled the last dictation, for the diagnostic log.
 static LAST_CANCEL_VK: AtomicU16 = AtomicU16::new(0);
 
@@ -185,6 +200,15 @@ unsafe extern "system" fn hook_proc(code: i32, wparam: WPARAM, lparam: LPARAM) -
         let kb = unsafe { &*(lparam.0 as *const KBDLLHOOKSTRUCT) };
         let down = matches!(wparam.0 as u32, WM_KEYDOWN | WM_SYSKEYDOWN);
         let injected = kb.flags.0 & LLKHF_INJECTED.0 != 0;
+        if down
+            && !injected
+            && changes_text(
+                kb.vkCode as u16,
+                physically_down(0x11) && physically_down(0x12),
+            )
+        {
+            TYPED_KEYS.fetch_add(1, Ordering::Relaxed);
+        }
         // try_lock: never block inside the hook.
         if let Ok(mut guard) = state().try_lock() {
             if let Some(s) = guard.as_mut() {
@@ -374,6 +398,18 @@ mod tests {
             sent, 1,
             "Windows refused synthetic input: this test needs an unlocked, interactive desktop"
         );
+    }
+
+    #[test]
+    fn only_keys_that_can_change_text_count_as_typing() {
+        for vk in [0x41, 0x20, 0x08, 0x0D, 0x2E, 0x25] {
+            assert!(changes_text(vk, false), "{vk:#x}");
+        }
+        for vk in [0x10, 0x11, 0x12, 0x5B, 0xA2, 0xA4, MASK_VK] {
+            assert!(!changes_text(vk, false), "{vk:#x}");
+        }
+        assert!(changes_text(0x5A, false), "a typed z counts");
+        assert!(!changes_text(0x5A, true), "the undo shortcut does not");
     }
 
     #[test]

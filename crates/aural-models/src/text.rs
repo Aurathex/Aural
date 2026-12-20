@@ -67,6 +67,19 @@ impl TextCatalog {
     pub fn get(&self, id: &str) -> Option<&TextModelEntry> {
         self.models.iter().find(|m| m.id == id)
     }
+
+    /// The model to use: the chosen one when it is downloaded, else the first
+    /// downloaded one (the catalog lists the best first).
+    pub fn preferred(
+        &self,
+        chosen: Option<&str>,
+        installed: impl Fn(&TextModelEntry) -> bool,
+    ) -> Option<&TextModelEntry> {
+        chosen
+            .and_then(|id| self.get(id))
+            .filter(|m| installed(m))
+            .or_else(|| self.models.iter().find(|m| installed(m)))
+    }
 }
 
 #[derive(Serialize, Deserialize, PartialEq)]
@@ -158,9 +171,28 @@ mod tests {
                 m.id
             );
             assert!(m.license.attribution.contains("huggingface.co"));
-            assert!(m.files.iter().any(|f| f.name == "model.onnx"));
+            assert!(m
+                .files
+                .iter()
+                .any(|f| f.name == "model.onnx" || f.name == "decoder_model_merged_q4.onnx"));
             assert!(m.files.iter().any(|f| f.name == "tokenizer.json"));
         }
+    }
+
+    #[test]
+    fn a_downloaded_model_is_used_even_when_another_was_chosen_and_removed() {
+        let c = TextCatalog::builtin();
+        let (best, small) = (c.models[0].id.clone(), c.models[1].id.clone());
+        let pick = |chosen: Option<&str>, have: &[&str]| {
+            c.preferred(chosen, |m| have.contains(&m.id.as_str()))
+                .map(|m| m.id.clone())
+        };
+        // An upgrade with only the small model downloaded keeps working.
+        assert_eq!(pick(None, &[&small]), Some(small.clone()));
+        assert_eq!(pick(None, &[&small, &best]), Some(best.clone()));
+        assert_eq!(pick(Some(&small), &[&small, &best]), Some(small.clone()));
+        assert_eq!(pick(Some(&best), &[&small]), Some(small.clone()));
+        assert_eq!(pick(None, &[]), None);
     }
 
     #[test]
