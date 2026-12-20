@@ -5,3 +5,7 @@
 # optimization regardless of the generated CMake flags. Guarded by the ignored test
 # `ggml_whisper::tests::whisper_cpp_is_built_optimized`.
 CL = "/O2"
+# whisper.cpp otherwise compiles for the CPU of the build machine. A release built on a
+# runner with AVX-512 crashed with "illegal instruction" on PCs without it. OFF gives
+# every build the same AVX2 baseline. Guarded by `whisper_cpp_is_not_built_for_this_cpu`.
+GGML_NATIVE = "OFF"
