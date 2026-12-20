@@ -132,19 +132,11 @@ fn begin(app: &Arc<App>) {
 /// Wait off the UI thread so one shortcut also recovers a timed-out worker.
 fn wait_for_helper(app: &Arc<App>, id: u64) -> Result<(), String> {
     let settings = app.settings();
-    let model = settings
-        .text
-        .ai_model
-        .as_deref()
-        .and_then(|id| app.text_catalog.get(id))
-        .or_else(|| {
-            if settings.text.ai_model.is_none() {
-                app.text_catalog.models.first()
-            } else {
-                None
-            }
+    let model = app
+        .text_catalog
+        .preferred(settings.text.ai_model.as_deref(), |model| {
+            aural_models::text::is_installed(&app.paths.text_models_dir(), model)
         })
-        .filter(|model| aural_models::text::is_installed(&app.paths.text_models_dir(), model))
         .ok_or("Download the writing helper in Writing settings before using AI touch-up.")?;
     let deadline = std::time::Instant::now() + std::time::Duration::from_secs(185);
     loop {
@@ -240,6 +232,7 @@ pub async fn apply_touchup(app: State<'_, Arc<App>>, id: u64) -> Result<Preview,
         s.preview.phase = "applying".into();
         (selection, suggestion)
     };
+    app.rewrites.typed(None);
     app.broadcast();
     let hwnd = match app
         .handle

@@ -58,6 +58,8 @@ pub trait DictationIo {
     /// Window that has keyboard focus right now.
     fn foreground(&self) -> isize;
     fn insert(&mut self, text: &str, release_hwnd: isize) -> InsertOutcome;
+    /// True when the text waits for the user's approval instead of being typed now.
+    fn hold_for_review(&mut self, raw: &str, text: &str, release_hwnd: isize) -> bool;
     fn copy(&mut self, text: &str);
     fn remember(&mut self, text: &str);
     fn pill(&mut self, view: PillView);
@@ -237,9 +239,13 @@ impl<I: DictationIo> Dictation<I> {
                 queue.push_back(event);
             }
             Effect::Insert(text) => {
+                let raw = std::mem::take(&mut self.raw);
+                if self.io.hold_for_review(&raw, &text, self.release_hwnd) {
+                    queue.push_back(Event::Inserted);
+                    return;
+                }
                 let outcome = self.io.insert(&text, self.release_hwnd);
                 aural_core::diag::event("insert", &[("outcome", &format!("{outcome:?}"))]);
-                let raw = std::mem::take(&mut self.raw);
                 self.io
                     .record(&raw, &text, outcome == InsertOutcome::Inserted);
                 let event = match outcome {
@@ -318,6 +324,7 @@ mod tests {
         /// polish() output for a given input (default: unchanged).
         polished: Option<String>,
         recorded: Vec<(String, String, bool)>,
+        review: bool,
     }
 
     impl DictationIo for Fake {
@@ -346,6 +353,12 @@ mod tests {
             self.log
                 .push(format!("insert {text:?} into {release_hwnd}"));
             self.insert_result.unwrap_or(InsertOutcome::Inserted)
+        }
+        fn hold_for_review(&mut self, _raw: &str, text: &str, _release_hwnd: isize) -> bool {
+            if self.review {
+                self.log.push(format!("review {text:?}"));
+            }
+            self.review
         }
         fn copy(&mut self, text: &str) {
             self.copied.push(text.into());
@@ -752,6 +765,18 @@ mod tests {
         d.io.insert_result = Some(InsertOutcome::CopiedOnly(Reason::FocusChanged));
         hold(&mut d, 1200);
         assert_eq!(d.io.recorded, vec![("keep".into(), "keep".into(), false)]);
+    }
+
+    #[test]
+    fn text_held_for_review_is_not_typed_or_recorded_yet() {
+        let mut d = Dictation::new(ready(), HotkeyMode::PushToTalk);
+        d.io.transcript = Some(Ok("check me".into()));
+        d.io.review = true;
+        hold(&mut d, 1200);
+        assert!(inserts(&d.io).is_empty());
+        assert!(d.io.recorded.is_empty());
+        assert!(d.io.log.contains(&"review \"check me\"".to_string()));
+        assert_eq!(states(&d.io).last(), Some(&PillState::Success));
     }
 
     #[test]

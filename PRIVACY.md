@@ -31,6 +31,9 @@ Aural is built so your voice never leaves your PC.
   yourself.
 - **Tidies text on your PC.** Light tidy-up and the dictionary are plain rules. AI tidy-up
   uses a writing helper model that runs on your PC in its own Aural process.
+- **Keeps undo safe.** After an AI rewrite is typed, Aural notes whether you have since
+  pressed a key or clicked, so Ctrl + Alt + Z never removes your own typing. It keeps only
+  a count and a yes/no, never which keys, and nothing is stored or sent.
 
 ## What Aural does not do
 

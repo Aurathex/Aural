@@ -126,3 +126,14 @@ caption and revision before Apply. Do not switch documents while a preview is op
 
 Manual acceptance: hide a review preview, press Ctrl + Alt + T again, and verify
 that the same preview reopens. Verify the original window caption in that preview.
+
+## 0.3.6 rewrite checks
+
+- [ ] Writing: download Gemma with the button; it shows "in use" and becomes ready.
+- [ ] Dictate in each style into Notepad; the text is rewritten and numbers are kept.
+- [ ] Ctrl + Alt + Z right after: your own words replace the rewrite.
+- [ ] Type a letter first, then Ctrl + Alt + Z: nothing is removed; words are copied.
+- [ ] In Windows Terminal, Ctrl + Alt + Z copies and sends no keys.
+- [ ] Turn on review: Insert rewrite, Insert original and Cancel each do what they say.
+- [ ] History: Changes marks the differences; Copy original copies your words.
+- [ ] Repeat the undo check in a browser text box, Word and a chat app.

@@ -17,9 +17,10 @@ pub mod profile;
 pub mod protect;
 pub mod rewrite;
 pub mod stats;
+pub mod style;
 
 use anyhow::{Context, Result};
-use aural_core::settings::CleanupMode;
+use aural_core::settings::{AiStyle, CleanupMode};
 use serde::{Deserialize, Serialize};
 use std::path::Path;
 
@@ -80,8 +81,12 @@ pub fn accept_rewrite(
     entries: &[dictionary::Entry],
     use_dictionary: bool,
     allow: rewrite::Allow,
+    style: AiStyle,
 ) -> Result<String, rewrite::Rejected> {
-    let ok = rewrite::check_with(prepared, answer, allow)?;
+    let ok = match style {
+        AiStyle::Mine => rewrite::check_with(prepared, answer, allow)?,
+        _ => style::check(prepared, answer, style, allow.numbers)?,
+    };
     Ok(if use_dictionary {
         dictionary::apply(entries, &ok)
     } else {
@@ -129,6 +134,7 @@ mod tests {
             &dict(),
             true,
             rewrite::Allow::default(),
+            AiStyle::Mine,
         );
         assert_eq!(got.unwrap(), "Email Aurathex today.");
     }

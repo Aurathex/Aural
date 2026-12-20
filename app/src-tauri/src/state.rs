@@ -53,6 +53,7 @@ pub struct App {
     pub text_catalog: aural_models::text::TextCatalog,
     pub text_engine: crate::text_engine::TextHost,
     pub touchup: crate::touchup::Touchup,
+    pub rewrites: crate::rewrite_review::Rewrites,
     pub text_downloads: Mutex<HashMap<String, (u64, u64)>>,
 }
 
@@ -84,6 +85,8 @@ pub struct AppStateDto {
     pub recent_apps: Vec<String>,
     pub history_count: usize,
     pub touchup: crate::touchup::Preview,
+    /// An AI rewrite waiting for approval.
+    pub review: Option<crate::rewrite_review::ReviewDto>,
     /// A newer Aural release, when the update check is on and found one.
     pub update: Option<crate::update_check::Available>,
 }
@@ -100,6 +103,8 @@ pub struct TextModelStatus {
     /// `available`, `downloading` or `installed`.
     pub state: &'static str,
     pub downloaded: u64,
+    /// The model AI tidy-up and touch-up use now.
+    pub in_use: bool,
 }
 
 pub fn lock<T>(m: &Mutex<T>) -> std::sync::MutexGuard<'_, T> {
@@ -174,6 +179,7 @@ impl App {
             recent_apps: self.recent_apps(),
             history_count: lock(&self.history).entries().len(),
             touchup: crate::touchup::preview(self),
+            review: self.rewrites.view(),
             settings: s,
         }
     }
@@ -181,6 +187,13 @@ impl App {
     fn text_models(&self) -> Vec<TextModelStatus> {
         let downloads = lock(&self.text_downloads).clone();
         let root = self.paths.text_models_dir();
+        let chosen = self.settings().text.ai_model;
+        let used = self
+            .text_catalog
+            .preferred(chosen.as_deref(), |m| {
+                aural_models::text::is_installed(&root, m)
+            })
+            .map(|m| m.id.clone());
         self.text_catalog
             .models
             .iter()
@@ -202,6 +215,7 @@ impl App {
                         "available"
                     },
                     downloaded: dl.map_or(0, |d| d.0),
+                    in_use: used.as_deref() == Some(m.id.as_str()),
                 }
             })
             .collect()

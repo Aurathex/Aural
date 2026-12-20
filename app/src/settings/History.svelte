@@ -1,5 +1,6 @@
 <script lang="ts">
   import { onMount } from "svelte";
+  import Diff from "../lib/Diff.svelte";
   import { call, on } from "../lib/api";
   import { appLabel, KEEP_OPTIONS, keepText, spokenTime } from "../lib/copy";
   import type { AppState, HistoryEntry, Settings, StatsSummary } from "../lib/types";
@@ -16,6 +17,7 @@
   let editing = $state<number | null>(null);
   let draft = $state("");
   let confirmClear = $state(false);
+  let shown = $state<number | null>(null);
   let error = $state<string | null>(null);
 
   async function load() {
@@ -159,10 +161,18 @@
             {:else}
               <div class="said">{e.corrected ?? e.text}</div>
               {#if e.corrected}<div class="was muted small">Aural wrote: {e.text}</div>{/if}
+              {#if e.raw && shown === e.id}
+                <div class="was muted small">What you said, and what changed:</div>
+                <Diff before={e.raw} after={e.text} />
+              {/if}
             {/if}
           </div>
           {#if editing !== e.id}
             <div class="control">
+              {#if e.raw}
+                <button class="btn quiet" aria-expanded={shown === e.id} onclick={() => (shown = shown === e.id ? null : e.id)}>Changes</button>
+                <button class="btn quiet" onclick={() => copy(e.raw!)}>Copy original</button>
+              {/if}
               <button class="btn quiet" onclick={() => copy(e.corrected ?? e.text)}>Copy</button>
               <button class="btn quiet" onclick={() => startEdit(e)}>Fix</button>
               <button class="btn quiet" onclick={() => remove(e.id)} aria-label="Delete this dictation">Delete</button>

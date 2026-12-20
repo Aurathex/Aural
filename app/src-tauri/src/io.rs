@@ -31,6 +31,8 @@ pub struct AppIo {
     caption: bool,
     /// Facts about the current dictation, for history and statistics.
     session: crate::text::Session,
+    /// The user's own words, when AI rewrote the text about to be typed.
+    original: Option<String>,
 }
 
 /// The speech engine as the live-text feeder sees it.
@@ -62,7 +64,19 @@ impl AppIo {
             stale: None,
             caption: false,
             session: Default::default(),
+            original: None,
         }
+    }
+
+    /// The paste shortcut chosen for the app in front, if any.
+    fn paste_chord(&self) -> Option<insert::PasteChord> {
+        aural_text::profile::find(&self.app.settings().apps, &self.session.app)
+            .and_then(|p| p.paste_shortcut)
+            .map(|p| match p {
+                aural_core::settings::PasteShortcut::CtrlV => insert::PasteChord::CtrlV,
+                aural_core::settings::PasteShortcut::CtrlShiftV => insert::PasteChord::CtrlShiftV,
+                aural_core::settings::PasteShortcut::ShiftInsert => insert::PasteChord::ShiftInsert,
+            })
     }
 
     fn open(
@@ -143,6 +157,12 @@ impl DictationIo for AppIo {
         if mic_consent() == MicConsent::Blocked {
             return Err(ErrorCode::MicBlocked);
         }
+        // A writing helper freed while idle loads again while you speak.
+        if crate::text::uses_ai(&self.app.settings())
+            && self.app.text_engine.status() == crate::text_engine::TextStatus::Off
+        {
+            crate::text::reload_text_engine(&self.app);
+        }
         let device = self.app.settings().audio.device;
         let live = self.start_live();
         self.caption = live.is_some();
@@ -190,14 +210,9 @@ impl DictationIo for AppIo {
     }
 
     fn insert(&mut self, text: &str, release_hwnd: isize) -> InsertOutcome {
-        let paste = aural_text::profile::find(&self.app.settings().apps, &self.session.app)
-            .and_then(|p| p.paste_shortcut)
-            .map(|p| match p {
-                aural_core::settings::PasteShortcut::CtrlV => insert::PasteChord::CtrlV,
-                aural_core::settings::PasteShortcut::CtrlShiftV => insert::PasteChord::CtrlShiftV,
-                aural_core::settings::PasteShortcut::ShiftInsert => insert::PasteChord::ShiftInsert,
-            });
-        match insert::insert_with_paste(text, release_hwnd, paste) {
+        let paste = self.paste_chord();
+        let original = self.original.take();
+        let outcome = match insert::insert_with_paste(text, release_hwnd, paste) {
             Ok(outcome) => outcome,
             Err(error) => {
                 if insert::recover_insert_error(&error).unwrap_or(false) {
@@ -208,7 +223,44 @@ impl DictationIo for AppIo {
                     InsertOutcome::PasteSent
                 }
             }
+        };
+        self.app.rewrites.typed(
+            original
+                .filter(|_| !matches!(outcome, InsertOutcome::CopiedOnly(_)))
+                .map(|original| {
+                    // Unconfirmed paste: never send undo, only copy (no window matches 0).
+                    let target = if outcome == InsertOutcome::Inserted {
+                        release_hwnd
+                    } else {
+                        0
+                    };
+                    crate::rewrite_review::Typed::new(original, target, paste)
+                }),
+        );
+        outcome
+    }
+
+    fn hold_for_review(&mut self, raw: &str, text: &str, release_hwnd: isize) -> bool {
+        if !self.app.settings().text.review_rewrite {
+            return false;
         }
+        let Some(original) = self.original.take() else {
+            return false;
+        };
+        let replaced = self.app.rewrites.hold(crate::rewrite_review::Held {
+            raw: raw.to_owned(),
+            original,
+            rewrite: text.to_owned(),
+            target: release_hwnd,
+            paste: self.paste_chord(),
+            session: self.session.clone(),
+        });
+        if let Some(old) = replaced {
+            crate::rewrite_review::record_held(&self.app, &old, &old.original);
+        }
+        crate::tray::show_settings(&self.app.handle);
+        self.app.broadcast();
+        true
     }
 
     fn copy(&mut self, text: &str) {
@@ -278,24 +330,32 @@ impl DictationIo for AppIo {
         let engine = &self.app.text_engine;
         let handle = &self.app.handle;
         let caption = self.caption.then_some(settings.ui.pill_position);
-        let p = crate::text::polish(&settings, &words, &self.session.app, raw, |t, allow| {
-            // Only reached when AI tidy-up runs: say so on the pill meanwhile.
-            let label = if allow.words || allow.numbers {
-                crate::dictation::AI_REWORDING
-            } else {
-                crate::dictation::AI_TIDYING
-            };
-            let _ = handle.emit_to(
-                "pill",
-                "pill",
-                &PillView {
-                    state: PillState::Processing,
-                    label: Some(label.to_owned()),
-                    caption,
-                },
-            );
-            engine.rewrite(t, allow)
-        });
+        let p = crate::text::polish(
+            &settings,
+            &words,
+            &self.session.app,
+            raw,
+            |t, allow, style| {
+                // Only reached when AI tidy-up runs: say so on the pill meanwhile.
+                let reword = style != aural_core::settings::AiStyle::Mine;
+                let label = if reword || allow.words || allow.numbers {
+                    crate::dictation::AI_REWORDING
+                } else {
+                    crate::dictation::AI_TIDYING
+                };
+                let _ = handle.emit_to(
+                    "pill",
+                    "pill",
+                    &PillView {
+                        state: PillState::Processing,
+                        label: Some(label.to_owned()),
+                        caption,
+                    },
+                );
+                engine.rewrite(t, allow, style)
+            },
+        );
+        self.original = p.original;
         self.session.cleaned = p.cleaned;
         self.session.history = p.effective.history;
         // A writing helper stopped after a timeout starts again for the next dictation.

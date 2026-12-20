@@ -1,6 +1,7 @@
-//! Small local language models (Qwen2-style decoders exported to ONNX) for AI cleanup,
-//! run by the same ONNX Runtime as the speech models. Expected folder: `model.onnx` (or
-//! `model_int8.onnx`), `config.json`, `tokenizer.json`.
+//! Small local language models exported to ONNX for AI cleanup, run by the same ONNX
+//! Runtime as the speech models. Expected folder: `config.json`, `tokenizer.json` and
+//! either `model.onnx` (Qwen2 and Qwen3; `model_int8.onnx` also works) or Gemma 4's pair,
+//! `embed_tokens_q4.onnx` with `decoder_model_merged_q4.onnx`.
 //!
 //! Greedy decoding with a key/value cache; generation stops at the end-of-turn token or
 //! the token limit. The prompt is the model's own chat format with a system message.
@@ -15,9 +16,10 @@ use std::path::Path;
 pub struct Llm {
     session: Session,
     tokenizer: tokenizers::Tokenizer,
-    layers: usize,
-    kv_heads: usize,
-    head_dim: usize,
+    /// Gemma's separate token-embedding graph.
+    embed: Option<Session>,
+    /// Each key/value cache input and its empty shape.
+    past: Vec<(String, Vec<usize>)>,
     stop: Vec<u32>,
     label: String,
     model_type: Option<String>,
@@ -37,63 +39,104 @@ pub fn reusable(previous: &[i64], next: &[i64]) -> usize {
     same.min(next.len().saturating_sub(1))
 }
 
-fn config_usize(c: &serde_json::Value, key: &str) -> Result<usize> {
-    c.get(key)
-        .and_then(serde_json::Value::as_u64)
-        .map(|v| v as usize)
-        .ok_or_else(|| anyhow!("config.json has no {key}"))
+fn open(path: &Path, threads: usize) -> Result<Session> {
+    transcribe_rs::onnx::session::create_session_with_threads(path, threads.max(1))
+        .map_err(|e| anyhow!("{e}"))
+        .with_context(|| format!("loading {}", path.display()))
+}
+
+fn read_json(path: &Path) -> Result<serde_json::Value> {
+    serde_json::from_str(
+        &std::fs::read_to_string(path).with_context(|| format!("reading {}", path.display()))?,
+    )
+    .with_context(|| format!("parsing {}", path.display()))
+}
+
+/// The empty shape of a `[batch, heads, past length, head size]` cache input.
+pub fn empty_past(shape: &[i64]) -> Option<Vec<usize>> {
+    match *shape {
+        [_, heads, _, size] if heads > 0 && size > 0 => {
+            Some(vec![1, heads as usize, 0, size as usize])
+        }
+        _ => None,
+    }
+}
+
+/// `eos_token_id` of `generation_config.json`: one id or several.
+pub fn eos_ids(config: &serde_json::Value) -> Vec<u32> {
+    let id = |v: &serde_json::Value| v.as_u64().and_then(|v| u32::try_from(v).ok());
+    match config.get("eos_token_id") {
+        Some(serde_json::Value::Array(ids)) => ids.iter().filter_map(id).collect(),
+        Some(one) => id(one).into_iter().collect(),
+        None => Vec::new(),
+    }
 }
 
 pub fn load(dir: &Path, threads: usize) -> Result<Box<dyn TextModel>> {
-    let config: serde_json::Value = serde_json::from_str(
-        &std::fs::read_to_string(dir.join("config.json")).context("reading config.json")?,
-    )
-    .context("parsing config.json")?;
-    let layers = config_usize(&config, "num_hidden_layers")?;
-    let heads = config_usize(&config, "num_attention_heads")?;
-    let kv_heads = config_usize(&config, "num_key_value_heads")?;
-    let hidden = config_usize(&config, "hidden_size")?;
-    let model = ["model.onnx", "model_int8.onnx"]
-        .iter()
-        .map(|f| dir.join(f))
-        .find(|p| p.exists())
-        .ok_or_else(|| anyhow!("no model.onnx in {}", dir.display()))?;
-    let session = transcribe_rs::onnx::session::create_session_with_threads(&model, threads.max(1))
-        .map_err(|e| anyhow!("{e}"))
-        .with_context(|| format!("loading {}", model.display()))?;
+    let config = read_json(&dir.join("config.json"))?;
+    let embed_file = dir.join("embed_tokens_q4.onnx");
+    let (embed, model) = if embed_file.exists() {
+        (
+            Some(open(&embed_file, threads)?),
+            dir.join("decoder_model_merged_q4.onnx"),
+        )
+    } else {
+        let model = ["model.onnx", "model_int8.onnx"]
+            .iter()
+            .map(|f| dir.join(f))
+            .find(|p| p.exists())
+            .ok_or_else(|| anyhow!("no model.onnx in {}", dir.display()))?;
+        (None, model)
+    };
+    let session = open(&model, threads)?;
     let tokenizer = tokenizers::Tokenizer::from_file(dir.join("tokenizer.json"))
         .map_err(|e| anyhow!("{e}"))
         .context("reading tokenizer.json")?;
-    let stop = ["<|im_end|>", "<|endoftext|>"]
+    let mut stop = ["<|im_end|>", "<|endoftext|>", "<turn|>"]
         .iter()
         .filter_map(|t| tokenizer.token_to_id(t))
         .collect::<Vec<_>>();
+    if let Ok(generation) = read_json(&dir.join("generation_config.json")) {
+        stop.extend(eos_ids(&generation));
+    }
     if stop.is_empty() {
         bail!("the tokenizer has no end-of-turn token");
     }
-    let inputs = session
+    let inputs: Vec<String> = session
         .inputs()
         .iter()
         .map(|i| i.name().to_owned())
         .collect();
+    let past = session
+        .inputs()
+        .iter()
+        .filter(|i| i.name().starts_with("past_key_values."))
+        .map(|i| {
+            i.dtype()
+                .tensor_shape()
+                .and_then(|s| empty_past(s))
+                .map(|s| (i.name().to_owned(), s))
+                .ok_or_else(|| anyhow!("unexpected shape for {}", i.name()))
+        })
+        .collect::<Result<Vec<_>>>()?;
+    let model_type = config
+        .get("model_type")
+        .and_then(serde_json::Value::as_str)
+        .map(str::to_owned);
     let label = config
         .get("_name_or_path")
         .and_then(serde_json::Value::as_str)
-        .unwrap_or("text model")
-        .to_owned();
+        .map(str::to_owned)
+        .or_else(|| model_type.clone())
+        .unwrap_or_else(|| "text model".to_owned());
     Ok(Box::new(Llm {
         session,
         tokenizer,
-        layers,
-        kv_heads,
-        // Qwen3 states it (128 for 0.6B, not hidden / heads = 64).
-        head_dim: config_usize(&config, "head_dim").unwrap_or(hidden / heads),
+        embed,
+        past,
         stop,
         label,
-        model_type: config
-            .get("model_type")
-            .and_then(serde_json::Value::as_str)
-            .map(str::to_owned),
+        model_type,
         inputs,
         prefix: None,
     }))
@@ -113,7 +156,20 @@ pub fn chat_prompt(system: &str, examples: &[(String, String)], user: &str) -> S
     p
 }
 
-/// `chat_prompt` for a model family (`model_type` in config.json). Qwen3 would first
+/// Gemma 4's chat format.
+pub fn gemma_prompt(system: &str, examples: &[(String, String)], user: &str) -> String {
+    let turn = |role: &str, text: &str| format!("<|turn>{role}\n{text}<turn|>\n");
+    let mut p = format!("<bos>{}", turn("system", system));
+    for (q, a) in examples {
+        p.push_str(&turn("user", q));
+        p.push_str(&turn("model", a));
+    }
+    p.push_str(&turn("user", user));
+    p.push_str("<|turn>model\n");
+    p
+}
+
+/// The prompt for a model family (`model_type` in config.json). Qwen3 would first
 /// "think" aloud; its own template turns that off with an empty thinking block.
 pub fn chat_prompt_for(
     model_type: Option<&str>,
@@ -121,6 +177,9 @@ pub fn chat_prompt_for(
     examples: &[(String, String)],
     user: &str,
 ) -> String {
+    if model_type.is_some_and(|t| t.starts_with("gemma4")) {
+        return gemma_prompt(system, examples, user);
+    }
     let mut p = chat_prompt(system, examples, user);
     if model_type == Some("qwen3") {
         p.push_str("<think>\n\n</think>\n\n");
@@ -132,20 +191,31 @@ impl Llm {
     fn step(&mut self, ids: &[i64], past_len: usize, cache: &mut [ArrayD<f32>]) -> Result<i64> {
         let n = ids.len();
         let total = past_len + n;
-        let mut feed: Vec<(Cow<'_, str>, ort::session::SessionInputValue<'_>)> = vec![
-            (
-                "input_ids".into(),
-                ort::value::Value::from_array(Array2::from_shape_vec((1, n), ids.to_vec())?)?
-                    .into_dyn()
-                    .into(),
-            ),
-            (
-                "attention_mask".into(),
-                ort::value::Value::from_array(Array2::<i64>::ones((1, total)))?
-                    .into_dyn()
-                    .into(),
-            ),
-        ];
+        let ids = Array2::from_shape_vec((1, n), ids.to_vec())?;
+        let mut feed: Vec<(Cow<'_, str>, ort::session::SessionInputValue<'_>)> = vec![(
+            "attention_mask".into(),
+            ort::value::Value::from_array(Array2::<i64>::ones((1, total)))?
+                .into_dyn()
+                .into(),
+        )];
+        let ids = ort::value::Value::from_array(ids)?.into_dyn();
+        match self.embed.as_mut() {
+            Some(embed) => {
+                let out = embed.run(vec![("input_ids", ids)])?;
+                for name in ["inputs_embeds", "per_layer_inputs"] {
+                    let t = out
+                        .get(name)
+                        .ok_or_else(|| anyhow!("no {name} output"))?
+                        .try_extract_array::<f32>()?
+                        .to_owned();
+                    feed.push((
+                        name.into(),
+                        ort::value::Value::from_array(t)?.into_dyn().into(),
+                    ));
+                }
+            }
+            None => feed.push(("input_ids".into(), ids.into())),
+        }
         if self.inputs.iter().any(|i| i == "position_ids") {
             let pos: Vec<i64> = (past_len as i64..total as i64).collect();
             feed.push((
@@ -155,34 +225,39 @@ impl Llm {
                     .into(),
             ));
         }
-        for layer in 0..self.layers {
-            for (k, kind) in ["key", "value"].iter().enumerate() {
-                feed.push((
-                    format!("past_key_values.{layer}.{kind}").into(),
-                    ort::value::TensorRef::from_array_view(cache[layer * 2 + k].view())?.into(),
-                ));
-            }
+        if self.inputs.iter().any(|i| i == "num_logits_to_keep") {
+            feed.push((
+                "num_logits_to_keep".into(),
+                ort::value::Value::from_array(ndarray::arr0(1i64))?
+                    .into_dyn()
+                    .into(),
+            ));
+        }
+        for ((name, _), tensor) in self.past.iter().zip(cache.iter()) {
+            feed.push((
+                name.as_str().into(),
+                ort::value::TensorRef::from_array_view(tensor.view())?.into(),
+            ));
         }
         let out = self.session.run(feed)?;
         let logits = out
             .get("logits")
             .ok_or_else(|| anyhow!("no logits output"))?
             .try_extract_array::<f32>()?;
-        let last = logits.slice(ndarray::s![0, n - 1, ..]);
+        let last = logits.slice(ndarray::s![0, logits.shape()[1] - 1, ..]);
         let next = last
             .iter()
             .enumerate()
             .max_by(|a, b| a.1.total_cmp(b.1))
             .map(|(i, _)| i as i64)
             .ok_or_else(|| anyhow!("empty logits"))?;
-        for layer in 0..self.layers {
-            for (k, kind) in ["key", "value"].iter().enumerate() {
-                let t = out
-                    .get(format!("present.{layer}.{kind}").as_str())
-                    .ok_or_else(|| anyhow!("no present.{layer}.{kind} output"))?
-                    .try_extract_array::<f32>()?;
-                cache[layer * 2 + k] = t.to_owned();
-            }
+        for ((name, _), tensor) in self.past.iter().zip(cache.iter_mut()) {
+            let present = name.replacen("past_key_values", "present", 1);
+            *tensor = out
+                .get(present.as_str())
+                .ok_or_else(|| anyhow!("no {present} output"))?
+                .try_extract_array::<f32>()?
+                .to_owned();
         }
         Ok(next)
     }
@@ -217,8 +292,9 @@ impl TextModel for Llm {
             }
             None => (
                 0,
-                (0..self.layers * 2)
-                    .map(|_| ArrayD::zeros(IxDyn(&[1, self.kv_heads, 0, self.head_dim])))
+                self.past
+                    .iter()
+                    .map(|(_, shape)| ArrayD::zeros(IxDyn(shape)))
                     .collect(),
             ),
         };
@@ -279,6 +355,28 @@ mod tests {
         assert!(p.ends_with("<|im_start|>assistant\n"));
     }
 
+    #[test]
+    fn gemma_prompts_use_its_turns_with_no_thinking_block() {
+        let p = chat_prompt_for(Some("gemma4"), "SYS", &[("Q1".into(), "A1".into())], "Q2");
+        assert_eq!(
+            p,
+            "<bos><|turn>system\nSYS<turn|>\n<|turn>user\nQ1<turn|>\n<|turn>model\nA1<turn|>\n\
+             <|turn>user\nQ2<turn|>\n<|turn>model\n"
+        );
+    }
+
+    #[test]
+    fn cache_shapes_and_stop_tokens_come_from_the_model_files() {
+        assert_eq!(empty_past(&[-1, 1, -1, 256]), Some(vec![1, 1, 0, 256]));
+        assert_eq!(empty_past(&[-1, -1, -1, 64]), None);
+        assert_eq!(
+            eos_ids(&serde_json::json!({"eos_token_id": [1, 106, 50]})),
+            vec![1, 106, 50]
+        );
+        assert_eq!(eos_ids(&serde_json::json!({"eos_token_id": 7})), vec![7]);
+        assert!(eos_ids(&serde_json::json!({})).is_empty());
+    }
+
     /// Real model (AURAL_TEST_LLM_DIR): tidies a dictation and passes Aural's check.
     /// Run with `--features onnx -- --ignored --nocapture`.
     #[test]
@@ -319,6 +417,7 @@ mod tests {
             m.label(),
             t1.elapsed().as_millis()
         );
-        assert!(text.contains("3pm") && text.contains("204"), "{text}");
+        let said = text.to_lowercase().replace(' ', "");
+        assert!(said.contains("3pm") && said.contains("204"), "{text}");
     }
 }

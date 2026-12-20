@@ -1,8 +1,8 @@
 <script lang="ts">
   import { call } from "../lib/api";
-  import { appLabel, cleanupText, REWORD_NUMBERS, REWORD_WORDS } from "../lib/copy";
+  import { appLabel, cleanupText, REVIEW_REWRITE, REWORD_NUMBERS, REWORD_WORDS, slowPcWarning, STYLES } from "../lib/copy";
   import { formatBytes } from "../lib/format";
-  import type { AppProfile, AppState, CleanupMode, DictionaryEntry, PasteShortcut, Settings } from "../lib/types";
+  import type { AiStyle, AppProfile, AppState, CleanupMode, DictionaryEntry, PasteShortcut, Settings } from "../lib/types";
 
   let {
     app,
@@ -28,13 +28,21 @@
 
   const setCleanup = (cleanup: CleanupMode) =>
     save({ ...app.settings, text: { ...app.settings.text, cleanup } });
-  const setReword = (key: "ai_reword_words" | "ai_reword_numbers") =>
-    save({ ...app.settings, text: { ...app.settings.text, [key]: !app.settings.text[key] } });
+  const setText = (patch: Partial<Settings["text"]>) =>
+    save({ ...app.settings, text: { ...app.settings.text, ...patch } });
+  let style = $derived(STYLES.find((x) => x.id === app.settings.text.ai_style) ?? STYLES[0]!);
+  let rewordSwitches = $derived(
+    [
+      ...(app.settings.text.ai_style === "mine" ? [{ key: "ai_reword_words" as const, copy: REWORD_WORDS }] : []),
+      { key: "ai_reword_numbers" as const, copy: REWORD_NUMBERS },
+      { key: "review_rewrite" as const, copy: REVIEW_REWRITE },
+    ],
+  );
   const setDictionaryOn = () =>
     save({ ...app.settings, text: { ...app.settings.text, dictionary: !app.settings.text.dictionary } });
 
-  // Writing helper (AI cleanup model).
-  let helper = $derived(app.text_models[0] ?? null);
+  // Writing helpers (AI cleanup models).
+  let anyInstalled = $derived(app.text_models.some((m) => m.state === "installed"));
   let helperReady = $derived(app.text_engine.state === "ready");
 
   // Dictionary.
@@ -109,10 +117,19 @@
         </div>
       </div>
       {#if app.settings.text.cleanup === "ai"}
-        {#each [
-          { key: "ai_reword_words", copy: REWORD_WORDS },
-          { key: "ai_reword_numbers", copy: REWORD_NUMBERS },
-        ] as const as o (o.key)}
+        <div class="row note"><div class="text desc">{slowPcWarning(app.hardware.total_ram_mb)}</div></div>
+        <div class="row">
+          <div class="text">
+            <div class="title">Writing style</div>
+            <div class="desc">{style.desc}</div>
+          </div>
+          <div class="control seg" role="group" aria-label="Writing style">
+            {#each STYLES as x (x.id)}
+              <button aria-pressed={style.id === x.id} onclick={() => setText({ ai_style: x.id as AiStyle })}>{x.label}</button>
+            {/each}
+          </div>
+        </div>
+        {#each rewordSwitches as o (o.key)}
           <div class="row">
             <div class="text">
               <div class="title">{o.copy.title}</div>
@@ -124,26 +141,28 @@
                 role="switch"
                 aria-checked={app.settings.text[o.key]}
                 aria-label={o.copy.title}
-                onclick={() => setReword(o.key)}
+                onclick={() => setText({ [o.key]: !app.settings.text[o.key] })}
               ></button>
             </div>
           </div>
         {/each}
+        <div class="row note"><div class="text desc">Changed your mind? Press Ctrl + Alt + Z within 30 seconds to put your own words back. If you have typed or clicked since, they are copied for you to paste instead. History shows every change.</div></div>
       {/if}
-      {#if helper}
+      {#each app.text_models as helper (helper.id)}
         <div class="row">
           <div class="text">
-            <div class="title">{helper.name}</div>
+            <div class="title">{helper.name}{helper.in_use ? " · in use" : ""}</div>
             <div class="desc">
               {#if helper.state === "installed"}
-                {#if app.text_engine.state === "loading"}Getting ready…
+                {#if !helper.in_use}Downloaded.
+                {:else if app.text_engine.state === "loading"}Getting ready…
                 {:else if helperReady}Ready for AI tidy-up and selected-text touch-up.
                 {:else if app.text_engine.state === "error"}It couldn't start on this PC, so the light tidy-up is used.
-                {:else}Downloaded. Enable AI tidy-up or selected-text touch-up to start it.{/if}
+                {:else}Downloaded. It starts when AI tidy-up or selected-text touch-up needs it.{/if}
               {:else if helper.state === "downloading"}
                 Downloading… {formatBytes(helper.downloaded)} of {formatBytes(helper.size_bytes)}
               {:else}
-                Needed for AI tidy-up. {helper.description} Downloads {formatBytes(helper.size_bytes)} once, only if you choose to.
+                {helper.description} Downloads {formatBytes(helper.size_bytes)} once, only if you choose to.
               {/if}
             </div>
             {#if helper.state === "downloading"}
@@ -152,22 +171,23 @@
             <details class="tech">
               <summary>Technical details</summary>
               <p>{helper.attribution} License: {helper.license_id}. Needs about {formatBytes(helper.min_ram_mb * 1e6)} of memory while in use.</p>
-              {#if app.text_engine.state === "error"}<p>{app.text_engine.message}</p>{/if}
+              {#if helper.in_use && app.text_engine.state === "error"}<p>{app.text_engine.message}</p>{/if}
             </details>
           </div>
           <div class="control">
             {#if helper.state === "available"}
-              <button class="btn primary" onclick={() => run("download_text_model", { id: helper.id })}>Download {formatBytes(helper.size_bytes)}</button>
+              <button class="btn" class:primary={!anyInstalled && helper.id === app.text_models[0]?.id} onclick={() => run("download_text_model", { id: helper.id })}>Download {formatBytes(helper.size_bytes)}</button>
             {:else if helper.state === "downloading"}
               <button class="btn" onclick={() => call("cancel_download", { id: helper.id })}>Cancel</button>
             {:else}
-              <button class="btn" onclick={() => run("remove_text_model", { id: helper.id })}>Remove</button>
+              {#if !helper.in_use}<button class="btn" onclick={() => run("use_text_model", { id: helper.id })}>Use</button>{/if}
+              <button class="btn quiet" onclick={() => run("remove_text_model", { id: helper.id })}>Remove</button>
             {/if}
           </div>
         </div>
-        {#if app.settings.text.cleanup === "ai" && helper.state !== "installed"}
-          <div class="row note"><div class="text desc">Until the writing helper is downloaded, the light tidy-up is used.</div></div>
-        {/if}
+      {/each}
+      {#if app.settings.text.cleanup === "ai" && !anyInstalled}
+        <div class="row note"><div class="text desc">Until a writing helper is downloaded, the light tidy-up is used.</div></div>
       {/if}
     </div>
   </section>

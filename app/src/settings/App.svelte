@@ -9,6 +9,7 @@
   import About from "./About.svelte";
   import Writing from "./Writing.svelte";
   import Touchup from "./Touchup.svelte";
+  import Review from "./Review.svelte";
   import History from "./History.svelte";
   import type { AppState, HwTestStatus, ProgressEvent, Settings } from "../lib/types";
 
@@ -116,6 +117,7 @@
   <div class="farewell"><Logo size={40} /><p>Aural is being removed. You can close this window.</p></div>
 {:else if app}
   <Touchup preview={app.touchup} update={(p) => { if (app) app.touchup = latestTouchup(app.touchup, p); }} />
+  <Review review={app.review} />
   <div class="shell">
     <aside>
       <div class="brand"><span class="mark"><Logo size={18} weight={6} /></span><span>Aural</span><span class="version">{app.version}</span></div>

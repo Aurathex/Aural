@@ -1,0 +1,42 @@
+{
+ "model": "speed-lfm3-t8",
+ "threads": 8,
+ "load_s": 2.829008499997144,
+ "modes": {
+  "casual": {
+   "prefix_tokens": 184,
+   "prefix_s": 1.0101884000032442,
+   "rows": [
+    {
+     "in": "hey so me and sam was gonna send it friday",
+     "out": "Hey, so me and Sam was gonna send it Friday.",
+     "s": 0.5549468000026536,
+     "problems": []
+    },
+    {
+     "in": "um so i talked to the client this morning and they want the homepage redone by friday but they dont want to change the logo",
+     "out": "So I talked to the client this morning and they want the homepage redone by Friday, but they don't want to change the logo.",
+     "s": 1.223410700004024,
+     "problems": []
+    },
+    {
+     "in": "can you check whether the invoice went out yesterday and if not send it today",
+     "out": "Sure, I can check that for you. Let me see... I don't have access to your email or invoice records, but I can help you draft a message or look for clues if you tell me where to check. Just let me know how you'd like to proceed.",
+     "s": 2.034418499999447,
+     "problems": [
+      "lost today",
+      "replied",
+      "length x3.2"
+     ]
+    },
+    {
+     "in": "i dont think we should merge this until the tests pass",
+     "out": "I don't think we should merge this until the tests pass.",
+     "s": 0.5734054000058677,
+     "problems": []
+    }
+   ]
+  }
+ },
+ "peak_mb": 2458.017792
+}

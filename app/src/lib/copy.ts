@@ -225,6 +225,27 @@ export function liveText(status: import("./types").LiveStatus): string {
 }
 
 /** What each cleanup choice does. */
+export const STYLES: { id: import("./types").AiStyle; label: string; desc: string }[] = [
+  { id: "mine", label: "My words", desc: "Keeps what you said. The switches below say what may change." },
+  { id: "casual", label: "Casual", desc: "Fixes mistakes and stays relaxed, the way you talk." },
+  { id: "formal", label: "Formal", desc: "Professional, complete sentences, no slang. Words change, so check important messages." },
+  { id: "concise", label: "Concise", desc: "Cuts rambling and repetition. Words change, so check important messages." },
+];
+
+export const REVIEW_REWRITE = {
+  title: "Check each rewrite before it is typed",
+  desc: "Shows your words beside the rewrite, so you choose which to type. Off: the rewrite is typed straight away.",
+} as const;
+
+/** Memory below this (MB) gets the stronger warning. */
+const LITTLE_MEMORY_MB = 12_000;
+
+export function slowPcWarning(totalRamMb: number): string {
+  const advice =
+    "Turning speech into text and rewriting it both run on your PC. On a slow or older PC this can mean long waits, other programs lagging, or the rewrite being skipped. Choose Light or Off for tidy up if that happens.";
+  return totalRamMb < LITTLE_MEMORY_MB ? `This PC has little memory. ${advice}` : advice;
+}
+
 export function cleanupText(mode: import("./types").CleanupMode): string {
   switch (mode) {
     case "off":
@@ -232,7 +253,7 @@ export function cleanupText(mode: import("./types").CleanupMode): string {
     case "light":
       return "Removes \u201cum\u201d, \u201cuh\u201d and slips like \u201cthe the\u201d, fixes spacing and capitals, and ends sentences with a full stop or a question mark. No AI; your words stay the same.";
     case "ai":
-      return "The light tidy-up, then a writing helper on this PC may improve punctuation and capitals. It may not change your words or numbers unless you allow it below, and never links, email addresses or code; if it tries, the light tidy-up is used instead.";
+      return "The light tidy-up, then a writing helper on this PC rewrites it as chosen below. It never changes links, email addresses or code, and keeps your numbers unless you allow it; if it tries, the light tidy-up is used instead.";
   }
 }
 
