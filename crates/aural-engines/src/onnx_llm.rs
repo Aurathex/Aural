@@ -10,6 +10,7 @@ use crate::TextModel;
 use anyhow::{anyhow, bail, Context, Result};
 use ndarray::{Array2, ArrayD, Axis, IxDyn, Slice};
 use ort::session::Session;
+use ort::value::{DynValue, Value};
 use std::borrow::Cow;
 use std::path::Path;
 
@@ -26,7 +27,7 @@ pub struct Llm {
     inputs: Vec<String>,
     /// The last prompt and its key/value cache: the instructions and examples are the
     /// same every time, so the next prompt only computes what follows the shared part.
-    prefix: Option<(Vec<i64>, Vec<ArrayD<f32>>)>,
+    prefix: Option<(Vec<i64>, Vec<DynValue>)>,
 }
 
 /// How many leading tokens two prompts share, leaving at least one new token to run.
@@ -187,8 +188,38 @@ pub fn chat_prompt_for(
     p
 }
 
+/// The first `keep` tokens of a key/value cache.
+fn first_tokens(cache: &[DynValue], keep: usize) -> Result<Vec<DynValue>> {
+    cache
+        .iter()
+        .map(|c| {
+            let all = c.try_extract_array::<f32>()?;
+            let part = all.slice_axis(Axis(2), Slice::from(..keep)).to_owned();
+            Ok(Value::from_array(part)?.into_dyn())
+        })
+        .collect()
+}
+
 impl Llm {
-    fn step(&mut self, ids: &[i64], past_len: usize, cache: &mut [ArrayD<f32>]) -> Result<i64> {
+    fn empty_cache(&self) -> Result<Vec<DynValue>> {
+        self.past
+            .iter()
+            .map(|(_, shape)| {
+                let empty = ArrayD::<f32>::zeros(IxDyn(shape));
+                Ok(Value::from_array(empty)?.into_dyn())
+            })
+            .collect()
+    }
+
+    /// Run `ids` after `past_len` cached tokens: the next token and the new cache, which
+    /// stays in ONNX Runtime's own memory (it is tens of megabytes; copying it for every
+    /// token costs time and memory).
+    fn step(
+        &mut self,
+        ids: &[i64],
+        past_len: usize,
+        cache: &[DynValue],
+    ) -> Result<(i64, Vec<DynValue>)> {
         let n = ids.len();
         let total = past_len + n;
         let ids = Array2::from_shape_vec((1, n), ids.to_vec())?;
@@ -201,17 +232,12 @@ impl Llm {
         let ids = ort::value::Value::from_array(ids)?.into_dyn();
         match self.embed.as_mut() {
             Some(embed) => {
-                let out = embed.run(vec![("input_ids", ids)])?;
+                let mut out = embed.run(vec![("input_ids", ids)])?;
                 for name in ["inputs_embeds", "per_layer_inputs"] {
                     let t = out
-                        .get(name)
-                        .ok_or_else(|| anyhow!("no {name} output"))?
-                        .try_extract_array::<f32>()?
-                        .to_owned();
-                    feed.push((
-                        name.into(),
-                        ort::value::Value::from_array(t)?.into_dyn().into(),
-                    ));
+                        .remove(name)
+                        .ok_or_else(|| anyhow!("no {name} output"))?;
+                    feed.push((name.into(), t.into()));
                 }
             }
             None => feed.push(("input_ids".into(), ids.into())),
@@ -233,13 +259,10 @@ impl Llm {
                     .into(),
             ));
         }
-        for ((name, _), tensor) in self.past.iter().zip(cache.iter()) {
-            feed.push((
-                name.as_str().into(),
-                ort::value::TensorRef::from_array_view(tensor.view())?.into(),
-            ));
+        for ((name, _), tensor) in self.past.iter().zip(cache) {
+            feed.push((name.as_str().into(), tensor.into()));
         }
-        let out = self.session.run(feed)?;
+        let mut out = self.session.run(feed)?;
         let logits = out
             .get("logits")
             .ok_or_else(|| anyhow!("no logits output"))?
@@ -251,15 +274,47 @@ impl Llm {
             .max_by(|a, b| a.1.total_cmp(b.1))
             .map(|(i, _)| i as i64)
             .ok_or_else(|| anyhow!("empty logits"))?;
-        for ((name, _), tensor) in self.past.iter().zip(cache.iter_mut()) {
-            let present = name.replacen("past_key_values", "present", 1);
-            *tensor = out
-                .get(present.as_str())
-                .ok_or_else(|| anyhow!("no {present} output"))?
-                .try_extract_array::<f32>()?
-                .to_owned();
+        let cache = self
+            .past
+            .iter()
+            .map(|(name, _)| {
+                let present = name.replacen("past_key_values", "present", 1);
+                out.remove(present.as_str())
+                    .ok_or_else(|| anyhow!("no {present} output"))
+            })
+            .collect::<Result<_>>()?;
+        Ok((next, cache))
+    }
+
+    /// The answer's tokens. `prompt_cache` is the cache right after the prompt, kept for
+    /// the next request.
+    fn answer(
+        &mut self,
+        prompt: &[i64],
+        reused: usize,
+        start: &[DynValue],
+        max_tokens: usize,
+        prompt_cache: &mut Vec<DynValue>,
+    ) -> Result<Vec<u32>> {
+        let (mut next, cache) = self.step(&prompt[reused..], reused, start)?;
+        *prompt_cache = cache;
+        let mut cache: Option<Vec<DynValue>> = None;
+        let mut out: Vec<u32> = Vec::new();
+        for past in (prompt.len()..).take(max_tokens) {
+            let token = u32::try_from(next)?;
+            if self.stop.contains(&token) {
+                return Ok(out);
+            }
+            out.push(token);
+            if out.len() == max_tokens {
+                break;
+            }
+            let (token, new) =
+                self.step(&[next], past, cache.as_deref().unwrap_or(prompt_cache))?;
+            next = token;
+            cache = Some(new);
         }
-        Ok(next)
+        bail!("the writing helper reached its output limit; select a shorter passage")
     }
 }
 
@@ -281,44 +336,19 @@ impl TextModel for Llm {
             .encode(prompt.as_str(), false)
             .map_err(|e| anyhow!("{e}"))?;
         let prompt_ids: Vec<i64> = enc.get_ids().iter().map(|&i| i64::from(i)).collect();
-        let (mut past, mut cache): (usize, Vec<ArrayD<f32>>) = match self.prefix.take() {
+        let (reused, start) = match self.prefix.take() {
             Some((prev, cache)) => {
                 let keep = reusable(&prev, &prompt_ids);
-                let cut = cache
-                    .iter()
-                    .map(|c| c.slice_axis(Axis(2), Slice::from(..keep)).to_owned())
-                    .collect();
-                (keep, cut)
+                (keep, first_tokens(&cache, keep)?)
             }
-            None => (
-                0,
-                self.past
-                    .iter()
-                    .map(|(_, shape)| ArrayD::zeros(IxDyn(shape)))
-                    .collect(),
-            ),
+            None => (0, self.empty_cache()?),
         };
-        let mut ids = prompt_ids[past..].to_vec();
-        let mut out: Vec<u32> = Vec::new();
-        let mut completed = false;
-        for step in 0..max_tokens {
-            let next = self.step(&ids, past, &mut cache)?;
-            past += ids.len();
-            if step == 0 {
-                self.prefix = Some((prompt_ids.clone(), cache.clone()));
-            }
-            let token = u32::try_from(next)?;
-            if self.stop.contains(&token) {
-                completed = true;
-                break;
-            }
-            out.push(token);
-            ids = vec![next];
+        let mut prompt_cache = Vec::new();
+        let answer = self.answer(&prompt_ids, reused, &start, max_tokens, &mut prompt_cache);
+        if !prompt_cache.is_empty() {
+            self.prefix = Some((prompt_ids, prompt_cache));
         }
-        anyhow::ensure!(
-            completed,
-            "the writing helper reached its output limit; select a shorter passage"
-        );
+        let out = answer?;
         self.tokenizer
             .decode(&out, true)
             .map_err(|e| anyhow!("{e}"))
@@ -335,6 +365,18 @@ mod tests {
         assert_eq!(reusable(&[1, 2, 3], &[1, 2, 3]), 2);
         assert_eq!(reusable(&[], &[5]), 0);
         assert_eq!(reusable(&[7], &[8, 9]), 0);
+    }
+
+    #[test]
+    fn a_cached_prompt_is_cut_to_its_first_tokens() {
+        let _ort = crate::test_support::ort_lock();
+        // Two heads, three cached tokens, one number each.
+        let all = ndarray::Array4::from_shape_vec((1, 2, 3, 1), vec![1f32, 2., 3., 4., 5., 6.]);
+        let cache = vec![Value::from_array(all.unwrap()).unwrap().into_dyn()];
+        let cut = first_tokens(&cache, 2).unwrap();
+        let cut = cut[0].try_extract_array::<f32>().unwrap();
+        assert_eq!(cut.shape(), [1, 2, 2, 1]);
+        assert_eq!(cut.iter().copied().collect::<Vec<_>>(), [1., 2., 4., 5.]);
     }
 
     #[test]

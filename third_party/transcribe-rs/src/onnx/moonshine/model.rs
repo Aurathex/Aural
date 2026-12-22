@@ -1,7 +1,8 @@
 use ndarray::{Array2, ArrayD, IxDyn};
+use ort::session::SessionInputValue;
 use ort::inputs;
 use ort::session::Session;
-use ort::value::TensorRef;
+use ort::value::{DynValue, TensorRef, Value};
 use std::collections::HashMap;
 use std::fs::File;
 use std::io::BufReader;
@@ -181,30 +182,28 @@ impl MoonshineModel {
         let encoder_hidden_states = self.encode(&audio)?;
 
         let mut greedy = GreedyDecoder::new(EOS_TOKEN_ID);
-        let mut cache = KVCache::new(&self.variant);
+        let mut cache = KVCache::new(&self.variant)?;
         let mut tokens: Vec<i64> = vec![DECODER_START_TOKEN_ID];
         let mut input_ids = Array2::from_shape_vec((1, 1), vec![DECODER_START_TOKEN_ID])?;
 
         for i in 0..max_length {
             let use_cache_branch = i > 0;
 
-            let input_ids_dyn = input_ids.clone().into_dyn();
-            let use_cache_branch_arr = ndarray::arr1(&[use_cache_branch]).into_dyn();
+            let use_cache_branch_arr = ndarray::arr1(&[use_cache_branch]);
 
-            let cache_inputs = cache.get_inputs();
-
-            let mut ort_inputs: Vec<(std::borrow::Cow<'_, str>, ort::value::DynValue)> = vec![
+            // Aural patch: everything is lent to the decoder; nothing is copied per token.
+            let mut ort_inputs: Vec<(std::borrow::Cow<'_, str>, SessionInputValue<'_>)> = vec![
                 (
                     "input_ids".into(),
-                    ort::value::Value::from_array(input_ids_dyn)?.into_dyn(),
+                    TensorRef::from_array_view(input_ids.view())?.into(),
                 ),
                 (
                     "encoder_hidden_states".into(),
-                    ort::value::Value::from_array(encoder_hidden_states.clone())?.into_dyn(),
+                    TensorRef::from_array_view(encoder_hidden_states.view())?.into(),
                 ),
                 (
                     "use_cache_branch".into(),
-                    ort::value::Value::from_array(use_cache_branch_arr)?.into_dyn(),
+                    Value::from_array(use_cache_branch_arr)?.into_dyn().into(),
                 ),
             ];
 
@@ -212,18 +211,17 @@ impl MoonshineModel {
                 .decoder_input_names
                 .contains(&"encoder_attention_mask".to_string())
             {
-                let mask_dyn = audio_attention_mask.clone().into_dyn();
                 ort_inputs.push((
                     "encoder_attention_mask".into(),
-                    ort::value::Value::from_array(mask_dyn)?.into_dyn(),
+                    TensorRef::from_array_view(audio_attention_mask.view())?.into(),
                 ));
             }
 
-            for (name, arr) in cache_inputs {
-                ort_inputs.push((name.into(), ort::value::Value::from_array(arr)?.into_dyn()));
+            for (name, value) in &cache.cache {
+                ort_inputs.push((name.as_str().into(), value.into()));
             }
 
-            let outputs = self.decoder.run(ort_inputs)?;
+            let mut outputs = self.decoder.run(ort_inputs)?;
 
             let logits = outputs
                 .get("logits")
@@ -243,7 +241,8 @@ impl MoonshineModel {
             tokens.push(next_token);
 
             input_ids = Array2::from_shape_vec((1, 1), vec![next_token])?;
-            cache.update_from_outputs(&outputs, use_cache_branch)?;
+            drop(logits);
+            cache.update_from_outputs(&mut outputs, use_cache_branch);
         }
 
         Ok(tokens)
@@ -275,12 +274,12 @@ impl SpeechModel for MoonshineModel {
 // ---- KV Cache ----
 
 struct KVCache {
-    cache: HashMap<String, ArrayD<f32>>,
+    cache: HashMap<String, DynValue>,
     num_layers: usize,
 }
 
 impl KVCache {
-    fn new(variant: &MoonshineVariant) -> Self {
+    fn new(variant: &MoonshineVariant) -> Result<Self, TranscribeError> {
         let num_layers = variant.num_layers();
         let num_heads = variant.num_key_value_heads();
         let head_dim = variant.head_dim();
@@ -292,36 +291,19 @@ impl KVCache {
                 for kv_type in &["key", "value"] {
                     let key = format!("past_key_values.{}.{}.{}", i, attention_type, kv_type);
                     let empty_tensor = ArrayD::<f32>::zeros(IxDyn(&[0, num_heads, 1, head_dim]));
-                    cache.insert(key, empty_tensor);
+                    cache.insert(key, Value::from_array(empty_tensor)?.into_dyn());
                 }
             }
         }
 
-        Self { cache, num_layers }
-    }
-
-    fn get_inputs(&self) -> Vec<(String, ArrayD<f32>)> {
-        let mut inputs = Vec::new();
-
-        for i in 0..self.num_layers {
-            for attention_type in &["decoder", "encoder"] {
-                for kv_type in &["key", "value"] {
-                    let key = format!("past_key_values.{}.{}.{}", i, attention_type, kv_type);
-                    if let Some(tensor) = self.cache.get(&key) {
-                        inputs.push((key, tensor.clone()));
-                    }
-                }
-            }
-        }
-
-        inputs
+        Ok(Self { cache, num_layers })
     }
 
     fn update_from_outputs(
         &mut self,
-        outputs: &ort::session::SessionOutputs,
+        outputs: &mut ort::session::SessionOutputs,
         use_cache_branch: bool,
-    ) -> Result<(), TranscribeError> {
+    ) {
         for i in 0..self.num_layers {
             for attention_type in &["decoder", "encoder"] {
                 if use_cache_branch && *attention_type == "encoder" {
@@ -332,15 +314,12 @@ impl KVCache {
                     let output_key = format!("present.{}.{}.{}", i, attention_type, kv_type);
                     let cache_key = format!("past_key_values.{}.{}.{}", i, attention_type, kv_type);
 
-                    if let Some(output) = outputs.get(&output_key) {
-                        let tensor = output.try_extract_array::<f32>()?;
-                        self.cache.insert(cache_key, tensor.to_owned());
+                    if let Some(output) = outputs.remove(&output_key) {
+                        self.cache.insert(cache_key, output);
                     }
                 }
             }
         }
-
-        Ok(())
     }
 }
 

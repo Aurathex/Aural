@@ -88,6 +88,9 @@ impl Proc {
         let mut child = cmd
             .spawn()
             .map_err(|e| ClientError::Spawn(format!("{}: {e}", spec.exe.display())))?;
+        // Best effort: a worker Windows slows down still works.
+        #[cfg(windows)]
+        let _ = aural_platform::power::keep_full_speed(child.as_handle());
         let stdin = child
             .stdin
             .take()
@@ -244,6 +247,13 @@ impl SttClient {
 
     fn is_stopped(&self) -> bool {
         self.stopped.load(Ordering::SeqCst)
+    }
+
+    /// Whether Windows was told not to slow the current worker down.
+    pub fn full_speed(&self) -> bool {
+        self.proc
+            .as_ref()
+            .is_some_and(|p| aural_platform::power::is_full_speed(p.child.as_handle()))
     }
 
     pub fn label(&self) -> Option<&str> {

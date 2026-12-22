@@ -10,7 +10,11 @@ Ilya Stupakov), kept unchanged. Source copied unmodified from the published 0.3.
 - `Cargo.toml`: `env_logger` dependency removed (no vendored source uses it; it pulled in
   the unmaintained `humantime`, RUSTSEC-2026-0542).
 - `src/accel.rs`: `set_directml_device` / `get_directml_device` (new).
-- `src/onnx/session.rs`: DirectML uses the chosen device id when one is set.
+- `src/accel.rs`: `set_session_threads` / `get_session_threads` (new).
+- `src/onnx/session.rs`: DirectML uses the chosen device id when one is set. Sessions run
+  sequentially (upstream: parallel execution) and use the thread count set above.
+- `src/onnx/moonshine/model.rs`: the decoder's inputs and key/value cache are lent or
+  moved between tokens instead of copied.
 - `src/onnx/moonshine/streaming.rs`: a public live-stream API (`start_stream`,
   `push_audio`, `partial_text`, `finish_stream`, `LiveStream`) over the existing private
   incremental frontend/encoder, and `tokenizer.json` support (the published ONNX exports
