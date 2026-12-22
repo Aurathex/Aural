@@ -57,8 +57,18 @@ pub fn replace_after(e: &ClientError) -> bool {
     matches!(e, ClientError::Timeout | ClientError::WorkerDied(_))
 }
 
-/// How long a rewrite may take before the light result is used instead.
-pub const REWRITE_TIMEOUT: Duration = Duration::from_secs(20);
+/// How long a rewrite may take before the light result is used instead: 20 seconds, and
+/// more for a long dictation, but nobody waits longer than a minute for their text.
+pub fn rewrite_timeout(text: &str) -> Duration {
+    let extra = text.split_whitespace().count().saturating_sub(40) as u64 * 250;
+    Duration::from_millis((20_000 + extra).min(60_000))
+}
+
+/// The same for selected text, which may be 3,000 characters and shows its progress.
+pub fn touchup_timeout(text: &str) -> Duration {
+    let extra = text.chars().count().saturating_sub(500) as u64 * 60;
+    Duration::from_millis((60_000 + extra).min(210_000))
+}
 
 impl TextHost {
     pub fn status(&self) -> TextStatus {
@@ -152,7 +162,7 @@ impl TextHost {
         let client = guard
             .as_mut()
             .ok_or("Download the writing helper and wait until it is ready in Writing settings.")?;
-        let deadline = Instant::now() + Duration::from_secs(60);
+        let deadline = Instant::now() + touchup_timeout(text);
         let result = (|| {
             let mut output = String::new();
             for part in rewrite::touchup_parts(text) {
@@ -245,7 +255,7 @@ impl TextHost {
             &examples,
             &rewrite::user_prompt(text),
             tokens,
-            REWRITE_TIMEOUT,
+            rewrite_timeout(text),
         );
         match result {
             Ok(t) => Some(t),
@@ -284,6 +294,16 @@ mod tests {
             },
             "m"
         ));
+    }
+
+    #[test]
+    fn longer_text_gets_more_time_up_to_a_limit() {
+        let words = |n: usize| "word ".repeat(n);
+        assert_eq!(rewrite_timeout(&words(10)).as_secs(), 20);
+        assert_eq!(rewrite_timeout(&words(120)).as_secs(), 40);
+        assert_eq!(rewrite_timeout(&words(5000)).as_secs(), 60);
+        assert_eq!(touchup_timeout(&words(10)).as_secs(), 60);
+        assert_eq!(touchup_timeout(&"x".repeat(3000)).as_secs(), 210);
     }
 
     #[test]

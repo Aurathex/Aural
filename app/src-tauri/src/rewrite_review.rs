@@ -4,6 +4,7 @@
 use crate::state::{lock, App};
 use aural_platform::insert::{self, InsertOutcome, PasteChord};
 use serde::Serialize;
+use std::collections::VecDeque;
 use std::sync::{Arc, Mutex};
 use std::time::{Duration, Instant};
 use tauri::State;
@@ -64,32 +65,46 @@ impl Typed {
 
 #[derive(Default)]
 pub struct Rewrites {
-    held: Mutex<(u64, Option<Held>)>,
+    /// The last id given, and the dictations waiting, oldest first.
+    held: Mutex<(u64, VecDeque<(u64, Held)>)>,
     typed: Mutex<Option<Typed>>,
 }
 
 impl Rewrites {
     pub fn view(&self) -> Option<ReviewDto> {
         let held = lock(&self.held);
-        held.1.as_ref().map(|h| ReviewDto {
-            id: held.0,
+        held.1.front().map(|(id, h)| ReviewDto {
+            id: *id,
             original: h.original.clone(),
             rewrite: h.rewrite.clone(),
         })
     }
 
-    /// Hold `next` for review; returns the one it replaces, if any.
-    pub fn hold(&self, next: Held) -> Option<Held> {
+    /// Hold `next` for review, after any already waiting. Dictated while the review
+    /// window (`own_window`) was in front, it belongs where the one before it goes.
+    pub fn hold(&self, mut next: Held, own_window: isize) {
         let mut held = lock(&self.held);
+        if next.target == own_window {
+            if let Some((_, before)) = held.1.back() {
+                next.target = before.target;
+                next.paste = before.paste;
+            }
+        }
         held.0 += 1;
-        held.1.replace(next)
+        let id = held.0;
+        held.1.push_back((id, next));
+    }
+
+    /// Everything still waiting, for keeping it when Aural closes.
+    pub fn drain(&self) -> Vec<Held> {
+        lock(&self.held).1.drain(..).map(|(_, h)| h).collect()
     }
 
     /// Take the held dictation, once, if `id` still names it.
     pub fn take(&self, id: u64) -> Option<Held> {
         let mut held = lock(&self.held);
-        if held.0 == id {
-            held.1.take()
+        if held.1.front().is_some_and(|(front, _)| *front == id) {
+            held.1.pop_front().map(|(_, h)| h)
         } else {
             None
         }
@@ -97,6 +112,13 @@ impl Rewrites {
 
     pub fn typed(&self, t: Option<Typed>) {
         *lock(&self.typed) = t;
+    }
+
+    /// A rewrite was typed recently enough to undo.
+    fn can_undo(&self) -> bool {
+        lock(&self.typed)
+            .as_ref()
+            .is_some_and(|t| t.at.elapsed() <= UNDO_WINDOW)
     }
 
     fn watch_clicks(&self) {
@@ -130,10 +152,27 @@ pub fn undo_plan(
     }
 }
 
+/// The window undo keys may go to after an insertion: none (0) when the paste could not
+/// be confirmed, because the app's own undo would then remove the user's earlier work.
+pub fn undo_target(outcome: InsertOutcome, window: isize) -> isize {
+    if outcome == InsertOutcome::Inserted {
+        window
+    } else {
+        0
+    }
+}
+
 /// Keep the choice made on a held dictation in history.
 pub fn record_held(app: &Arc<App>, held: &Held, text: &str) {
     crate::text::record(app, &held.raw, text, &held.session);
-    *lock(&app.last_transcript) = Some(text.to_owned());
+    app.remember(text);
+}
+
+/// Aural is closing with reviews open: their words go to history.
+pub fn keep_held(app: &Arc<App>) {
+    for held in app.rewrites.drain() {
+        record_held(app, &held, &held.original);
+    }
 }
 
 /// `choice`: "rewrite", "original" or "cancel" (types nothing; history keeps the words).
@@ -169,16 +208,22 @@ pub async fn resolve_review(
                 );
                 crate::tray::show_settings(&app.handle);
             }
-            Ok(_) => {
-                if text == held.rewrite {
-                    app.rewrites
-                        .typed(Some(Typed::new(held.original, held.target, held.paste)));
-                }
+            Ok(outcome) => {
+                let typed = (text == held.rewrite).then(|| {
+                    let target = undo_target(outcome, held.target);
+                    Typed::new(held.original, target, held.paste)
+                });
+                app.rewrites.typed(typed);
             }
             Err(e) => {
                 let _ = insert::recover_insert_error(&e);
                 app.set_notice(format!("The text couldn't be typed: {e}"));
             }
+        }
+        if app.rewrites.view().is_some() {
+            // Another dictation still waits; let the other app take this one first.
+            std::thread::sleep(Duration::from_millis(300));
+            crate::tray::show_settings(&app.handle);
         }
         app.broadcast();
     })
@@ -222,7 +267,8 @@ fn undo(app: &Arc<App>) {
     app.broadcast();
 }
 
-/// Ctrl + Alt + Z, registered only while AI tidy-up is in use.
+/// Ctrl + Alt + Z, registered only while there is a rewrite to undo: on some keyboard
+/// layouts the same keys (AltGr + Z) type a letter.
 pub fn start_shortcut(app: &Arc<App>) {
     use windows::Win32::UI::Input::KeyboardAndMouse::{
         RegisterHotKey, UnregisterHotKey, MOD_ALT, MOD_CONTROL, MOD_NOREPEAT,
@@ -234,7 +280,7 @@ pub fn start_shortcut(app: &Arc<App>) {
         let mut registered = false;
         let mut warned = false;
         loop {
-            let wanted = crate::text::uses_ai(&app.settings());
+            let wanted = app.rewrites.can_undo();
             if wanted && !registered {
                 // SAFETY: thread-owned hotkey; no HWND or pointers outlive this thread.
                 match unsafe {
@@ -303,14 +349,45 @@ mod tests {
     }
 
     #[test]
-    fn a_held_rewrite_is_used_once_and_a_newer_one_replaces_it() {
+    fn held_rewrites_wait_in_line_and_are_used_once() {
         let r = Rewrites::default();
-        assert!(r.hold(held("one")).is_none());
-        let old = r.view().unwrap().id;
-        assert_eq!(r.hold(held("two")).unwrap().original, "one");
-        assert!(r.take(old).is_none(), "a stale window types nothing");
+        r.hold(held("one"), 99);
+        r.hold(held("two"), 99);
         let id = r.view().unwrap().id;
-        assert_eq!(r.take(id).unwrap().original, "two");
+        assert_eq!(r.view().unwrap().original, "one", "the first is not lost");
+        assert_eq!(r.take(id).unwrap().original, "one");
         assert!(r.take(id).is_none(), "never typed twice");
+        assert_eq!(r.view().unwrap().original, "two");
+        assert_eq!(r.drain().len(), 1, "kept when Aural closes");
+        assert!(r.view().is_none());
+    }
+
+    #[test]
+    fn a_dictation_made_in_the_review_window_goes_to_the_first_ones_app() {
+        let r = Rewrites::default();
+        r.hold(held("one"), 99);
+        let mut second = held("two");
+        second.target = 99;
+        r.hold(second, 99);
+        let first = r.view().unwrap().id;
+        r.take(first);
+        let second = r.view().unwrap().id;
+        assert_eq!(r.take(second).unwrap().target, 7);
+    }
+
+    #[test]
+    fn an_unconfirmed_paste_is_never_undone_with_keys() {
+        assert_eq!(undo_target(InsertOutcome::Inserted, 7), 7);
+        assert_eq!(undo_target(InsertOutcome::PasteSent, 7), 0);
+    }
+
+    #[test]
+    fn the_undo_keys_are_taken_only_while_there_is_something_to_undo() {
+        let r = Rewrites::default();
+        assert!(!r.can_undo());
+        r.typed(Some(Typed::new("one".into(), 7, None)));
+        assert!(r.can_undo());
+        r.typed(None);
+        assert!(!r.can_undo());
     }
 }

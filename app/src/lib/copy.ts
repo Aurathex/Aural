@@ -224,6 +224,10 @@ export function liveText(status: import("./types").LiveStatus): string {
   }
 }
 
+/** Whether AI tidy-up is on, generally or for any app. */
+export const usesAi = (s: import("./types").Settings): boolean =>
+  s.text.cleanup === "ai" || s.apps.some((p) => p.cleanup === "ai");
+
 /** What each cleanup choice does. */
 export const STYLES: { id: import("./types").AiStyle; label: string; desc: string }[] = [
   { id: "mine", label: "My words", desc: "Keeps what you said. The switches below say what may change." },

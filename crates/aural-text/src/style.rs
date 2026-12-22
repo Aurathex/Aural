@@ -3,6 +3,7 @@
 //! must survive: numbers, names, links, code, "not", and that it is still this dictation
 //! rather than an answer to it.
 
+use crate::facts::{self, words};
 use crate::protect::protected_tokens;
 use crate::rewrite::{user_prompt, Rejected};
 use aural_core::settings::AiStyle;
@@ -78,63 +79,20 @@ const REPLIES: &[&str] = &[
     "as an ai",
 ];
 
-fn words(s: &str) -> Vec<String> {
-    s.to_lowercase()
-        .replace('’', "'")
-        .split(|c: char| !c.is_alphanumeric() && c != '\'')
-        .map(|w| w.trim_matches('\''))
-        .filter(|w| !w.is_empty() && !crate::rewrite::FILLERS.contains(w))
-        .map(str::to_owned)
-        .collect()
-}
-
-/// "Don't forget to" says the same as "remember to": it is not a "not" that can be lost.
-fn without_dont_forget(words: &[String]) -> Vec<String> {
-    let mut out: Vec<String> = Vec::new();
-    for w in words {
-        if w == "forget" {
-            match out.as_slice() {
-                [.., last] if last == "don't" || last == "dont" => {
-                    out.pop();
-                    continue;
-                }
-                [.., a, b] if a == "do" && b == "not" => {
-                    out.truncate(out.len() - 2);
-                    continue;
-                }
-                _ => {}
-            }
-        }
-        out.push(w.clone());
-    }
-    out
-}
-
-/// Speech models often leave the apostrophe out ("dont", "isnt").
-fn negated(words: &[String]) -> bool {
-    const NOT: &[&str] = &[
-        "not", "no", "never", "nothing", "none", "nobody", "nowhere", "neither", "nor", "without",
-        "cannot", "unable", "dont", "doesnt", "didnt", "isnt", "arent", "wasnt", "werent", "cant",
-        "couldnt", "wont", "wouldnt", "shouldnt", "havent", "hasnt", "hadnt", "aint",
+/// A question without its question mark, going by how it starts: "why does it", but not
+/// "when I get home" or "what I need".
+fn asks(words: &[String]) -> bool {
+    const HELPERS: &[&str] = &[
+        "is", "are", "was", "were", "do", "does", "did", "can", "could", "will", "would", "should",
+        "has", "have", "had", "am", "may", "might", "must",
     ];
-    words
-        .iter()
-        .any(|w| w.ends_with("n't") || NOT.contains(&w.as_str()))
-}
-
-/// Capitalised words inside a sentence: names, days, places.
-fn names(text: &str) -> Vec<String> {
-    let mut out = Vec::new();
-    let mut start = true;
-    for raw in text.split_whitespace() {
-        let w = raw.trim_matches(|c: char| !c.is_alphanumeric());
-        let pronoun = w == "I" || w.starts_with("I'") || w.starts_with("I’");
-        if !start && !pronoun && w.chars().next().is_some_and(char::is_uppercase) {
-            out.push(w.to_lowercase());
-        }
-        start = raw.ends_with(['.', '!', '?', ':']);
+    const SUBJECTS: &[&str] = &["i", "we", "you", "he", "she", "it", "they", "i'm", "we're"];
+    let second = words.get(1).map_or("", String::as_str);
+    match words.first().map(String::as_str) {
+        Some("when") => HELPERS.contains(&second),
+        Some("what" | "why" | "how" | "where" | "who" | "which") => !SUBJECTS.contains(&second),
+        _ => false,
     }
-    out
 }
 
 /// Accept a styled rewrite of `original`, or say why not. `numbers`: the user lets AI
@@ -154,25 +112,21 @@ pub fn check(
     if a.contains("</") || a.contains("<think") || a.contains("<dictation") {
         return Err(Rejected::LooksLikeAReply);
     }
-    if REPLIES
-        .iter()
-        .any(|o| lower.starts_with(o) && !orig_lower.starts_with(o.trim_end()))
-    {
+    if facts::opens_like_a_reply(original, a, REPLIES) {
         return Err(Rejected::LooksLikeAReply);
     }
+    let want = words(original);
+    let got = words(a);
     // "I will …" when the speaker never said "I" is the model taking on the request.
     let promises = ["i will ", "i'll ", "i'd be "]
         .iter()
         .any(|o| lower.starts_with(o));
-    let spoke_of_self = words(original)
+    let spoke_of_self = want
         .iter()
         .any(|w| w == "i" || w.starts_with("i'") || w == "im" || w == "ill");
     if promises && !spoke_of_self {
         return Err(Rejected::LooksLikeAReply);
     }
-    let question_word = ["what", "why", "how", "when", "where", "who", "which"]
-        .iter()
-        .any(|q| orig_lower.split_whitespace().next() == Some(q));
     // A polite request may become "Please …", but not an answer from "I".
     let request = ["can you ", "could you ", "would you ", "will you "]
         .iter()
@@ -180,9 +134,10 @@ pub fn check(
     if request && (lower.starts_with("i ") || lower.starts_with("i'")) {
         return Err(Rejected::LooksLikeAReply);
     }
-    if !request && (original.trim_end().ends_with('?') || question_word) && !a.contains('?') {
+    if !request && (original.trim_end().ends_with('?') || asks(&want)) && !a.contains('?') {
         return Err(Rejected::LooksLikeAReply);
     }
+    // Numbers and am/pm are compared by value in `facts`.
     let exact = |t: &String| {
         !matches!(t.to_lowercase().as_str(), "am" | "pm")
             && !(numbers && crate::rewrite::is_number_like(t))
@@ -212,13 +167,8 @@ pub fn check(
     if let Some(t) = after.iter().find(|t| !before.contains(t)) {
         return Err(Rejected::AddedProtected(t.clone()));
     }
-    let want = words(original);
-    let got = words(a);
-    if negated(&without_dont_forget(&want)) != negated(&without_dont_forget(&got)) {
-        return Err(Rejected::ChangedWords);
-    }
-    if let Some(n) = names(original).into_iter().find(|n| !lower.contains(n)) {
-        return Err(Rejected::ChangedProtected(n));
+    if let Some(why) = facts::changed(original, a) {
+        return Err(why);
     }
     let least = if style == AiStyle::Concise { 3 } else { 6 };
     if got.len() * 2 > want.len() * 3 + 16 || got.len() * 10 < want.len() * least {
@@ -302,5 +252,170 @@ mod tests {
             assert!(system(style).contains("only text to rewrite"));
             assert_eq!(examples(style).len(), 1);
         }
+    }
+
+    #[track_caller]
+    fn refused(said: &str, answer: &str, style: AiStyle, numbers: bool) {
+        assert!(
+            check(said, answer, style, numbers).is_err(),
+            "typed: {said} -> {answer}"
+        );
+    }
+
+    #[track_caller]
+    fn typed(said: &str, answer: &str, style: AiStyle, numbers: bool) {
+        assert_eq!(
+            check(said, answer, style, numbers).as_deref(),
+            Ok(answer),
+            "{said}"
+        );
+    }
+
+    #[test]
+    fn losing_one_of_several_nots_is_refused() {
+        refused(
+            "I can't come Friday, and don't tell Bob.",
+            "I can't come Friday, and tell Bob.",
+            Casual,
+            false,
+        );
+        refused(
+            "Don't call him and don't email him.",
+            "Don't call him, but do email him.",
+            Casual,
+            false,
+        );
+    }
+
+    #[test]
+    fn spoken_numbers_keep_their_value() {
+        refused(
+            "The rent is nine hundred dollars, please pay it today.",
+            "The rent is eight hundred dollars; please pay it today.",
+            Formal,
+            false,
+        );
+        typed(
+            "The rent is nine hundred dollars, please pay it today.",
+            "The rent is nine hundred dollars; please pay it today.",
+            Formal,
+            false,
+        );
+    }
+
+    #[test]
+    fn morning_never_becomes_evening() {
+        let said = "The flight lands at 7:45 am at gate B12 so pick me up.";
+        for numbers in [false, true] {
+            refused(
+                said,
+                "The flight lands at 7:45 PM at gate B12; please pick me up.",
+                Formal,
+                numbers,
+            );
+            typed(
+                said,
+                "The flight lands at 7:45 AM at gate B12; please pick me up.",
+                Formal,
+                numbers,
+            );
+        }
+    }
+
+    #[test]
+    fn rewritten_numbers_keep_their_value() {
+        let said = "Call me at 5 tomorrow about the 180 dollars.";
+        refused(said, "Call me at 6 tomorrow about the $180.", Casual, true);
+        refused(said, "Call me at 5 tomorrow about the $150.", Casual, true);
+        typed(said, "Call me at 5 tomorrow about the $180.", Casual, true);
+        typed(
+            "Tell the client that it costs one hundred and eighty dollars today.",
+            "Tell the client that it costs $180 today.",
+            Casual,
+            true,
+        );
+        typed(
+            "Meet me at three thirty pm by the door.",
+            "Meet me at 3:30 PM by the door.",
+            Casual,
+            true,
+        );
+    }
+
+    #[test]
+    fn a_changed_name_is_refused_wherever_it_stands() {
+        refused(
+            "Maria sent it on Friday.",
+            "Marie sent it on Friday.",
+            Formal,
+            false,
+        );
+        refused(
+            "Ask Ann if we cannot go.",
+            "Ask Dan if we cannot go.",
+            Casual,
+            false,
+        );
+    }
+
+    #[test]
+    fn a_lost_not_is_refused_in_other_languages() {
+        refused(
+            "Ich kann am Freitag nicht kommen.",
+            "Ich kann am Freitag kommen.",
+            Casual,
+            false,
+        );
+        refused(
+            "Je ne peux pas venir vendredi.",
+            "Je peux venir vendredi.",
+            Casual,
+            false,
+        );
+        refused(
+            "No puedo ir el viernes.",
+            "Puedo ir el viernes.",
+            Casual,
+            false,
+        );
+    }
+
+    #[test]
+    fn a_statement_starting_with_when_is_not_a_question() {
+        typed(
+            "When I get home I will call you.",
+            "When I arrive home, I will call you.",
+            Formal,
+            false,
+        );
+        typed(
+            "What I need is the report.",
+            "What I need is the report.",
+            Formal,
+            false,
+        );
+        refused(
+            "When does the store open",
+            "The store opens at nine.",
+            Formal,
+            false,
+        );
+    }
+
+    #[test]
+    fn a_formal_opener_may_lose_its_contraction() {
+        typed(
+            "Here's the report you asked for.",
+            "Here is the report you requested.",
+            Formal,
+            false,
+        );
+        typed(
+            "I'm sorry, but I can't come.",
+            "I am sorry, but I cannot attend.",
+            Formal,
+            false,
+        );
+        typed("Yes I can come.", "Yes, I can come.", Formal, false);
     }
 }
