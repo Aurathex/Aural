@@ -36,11 +36,20 @@ WER on all 100 clips is unchanged from 0.3.5: Parakeet v2 and v3 2.51%, Moonshin
 The installed 0.3.5 worker, started through Aural's own client (14 clips, two runs each):
 median 1,404 and 1,476 ms before, 511 and 520 ms with the new worker and client.
 
+## Writing helpers
+
+20 test sentences, Formal style, through the real worker and client. All 40 answers are
+identical before and after.
+
+| model | median ms | slowest ms | load ms | peak MB |
+|---|---|---|---|---|
+| Gemma 4 E2B q4 | 10,453 → **3,046** | 15,859 → 4,674 | 8,266 → 5,622 | 1,565 → 1,564 |
+| Qwen2.5 0.5B q4 | 2,738 → **804** | 4,253 → 1,276 | 6,209 → 4,102 | 1,839 → 1,837 |
+
 ## Notes
 
 - Sequential execution makes Parakeet load about 0.9 s slower than parallel execution
   does at full speed (3.0 vs 2.1 s); it still loads faster than before.
-- The writing helpers were not measured: their models were not on the PC.
 - Bounded or disabled thread spinning, six threads, and one or two threads for Parakeet's small
   decoder brought no clear further gain.
 - **Rejected:** shortening Whisper's 30-second window to the clip (`audio_ctx`). With 512
