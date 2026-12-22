@@ -34,8 +34,8 @@ The **only** official download is the Releases page of the official repository:
 <https://github.com/Aurathex/Aural/releases>
 
 1. Open the latest release (currently
-   [Aural 0.3.6](https://github.com/Aurathex/Aural/releases/tag/v0.3.6)).
-2. Under **Assets**, download **`Aural_0.3.6_x64-setup.exe`** (the Windows installer,
+   [Aural 0.3.7](https://github.com/Aurathex/Aural/releases/tag/v0.3.7)).
+2. Under **Assets**, download **`Aural_0.3.7_x64-setup.exe`** (the Windows installer,
    64-bit; for a newer release the version number in the name changes).
 
 Aural runs on 64-bit Windows 10 (version 1809 or later) and Windows 11. It isn't in the
@@ -74,7 +74,7 @@ Aural's first releases are **not code-signed**. What that means for you:
    on the same release page:
 
    ```powershell
-   Get-FileHash .\Aural_0.3.6_x64-setup.exe -Algorithm SHA256
+   Get-FileHash .\Aural_0.3.7_x64-setup.exe -Algorithm SHA256
    ```
 
 3. **Build provenance.** Each release installer is built by the repository's public
@@ -83,7 +83,7 @@ Aural's first releases are **not code-signed**. What that means for you:
    what that workflow built, and from which commit:
 
    ```powershell
-   gh attestation verify .\Aural_0.3.6_x64-setup.exe --repo Aurathex/Aural
+   gh attestation verify .\Aural_0.3.7_x64-setup.exe --repo Aurathex/Aural
    ```
 
 ### Inspect it yourself, or ask an AI coding agent to
@@ -102,7 +102,7 @@ Worth looking at:
 | Keyboard hook, clipboard and text insertion | `crates/aural-platform/src/` |
 | Third-party licenses | `THIRD_PARTY_NOTICES.md` |
 
-A prompt you could use: *"Review github.com/Aurathex/Aural at tag v0.3.6. Check what the
+A prompt you could use: *"Review github.com/Aurathex/Aural at tag v0.3.7. Check what the
 installer and uninstaller change on my PC, every network request the app can make,
 where speech models are downloaded from and how they are verified, how the keyboard
 hook and clipboard are used, and whether the release workflow could ship anything other
@@ -111,7 +111,7 @@ guarantee.
 
 ## Install
 
-1. Double-click **`Aural_0.3.6_x64-setup.exe`**. If Windows SmartScreen warns you, see
+1. Double-click **`Aural_0.3.7_x64-setup.exe`**. If Windows SmartScreen warns you, see
    [The installer is not code-signed](#the-installer-is-not-code-signed) above.
 2. Follow the installer. It installs Aural **for your Windows user only** and doesn't
    need administrator rights. The default folder is `%LOCALAPPDATA%\Aural`.
@@ -188,6 +188,26 @@ Modification and redistribution are allowed for permitted noncommercial purposes
 Commercial use requires separate permission from Aurathex. See [licensing](docs/LICENSING.md).
 Speech models and
 third-party components keep their own licenses ([THIRD_PARTY_NOTICES.md](THIRD_PARTY_NOTICES.md)).
+
+## What is new in 0.3.7
+
+- **Much faster.** Windows was slowing Aural's background speech engine down because it has
+  no window. It now runs at full speed and does less work. On the reference PC a typical
+  sentence takes about a third of the time with Parakeet (1,233 → 441 ms) and with the
+  larger writing helper (10.5 → 3.0 s), with the same words as before. Whisper on a
+  graphics card gains less (204 → 170 ms).
+- **Less strain on your PC.** Parakeet, Moonshine and Cohere use about half the processor
+  time or less.
+- **Safer AI rewrites.** A rewrite that drops a "not", changes an amount or a time, or
+  changes a name is refused, and your own words are typed instead.
+- **Reviews wait in line.** Dictating again while a rewrite waits for your approval no
+  longer replaces the first one, and each goes to the app it was meant for.
+- **Undo is more careful.** Ctrl + Alt + Z is only taken while there is a rewrite to undo,
+  and is never sent after a paste that couldn't be confirmed.
+
+Your own numbers depend on your PC: see the
+[measurements](docs/benchmarks/2026-12-21-worker-speed.md) and
+[0.3.7 readiness](docs/release/v0.3.7-readiness.md).
 
 ## What is new in 0.3.6
 

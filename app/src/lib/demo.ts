@@ -338,7 +338,7 @@ export const demo = {
       case "get_state":
       case "set_update_notify":
         state.settings.updates.notify = Boolean(args?.on);
-        state.update = args?.on ? { version: "0.3.6", summary: "Demo: a newer version with smaller fixes." } : null;
+        state.update = args?.on ? { version: "0.3.7", summary: "Demo: a newer version with smaller fixes." } : null;
         emit("state-changed", structuredClone(state));
         return structuredClone(state) as T;
       case "skip_update":

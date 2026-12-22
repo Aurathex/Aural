@@ -1,6 +1,6 @@
 [package]
 name = "aural"
-version = "0.3.6"
+version = "0.3.7"
 description = "Aural — local voice dictation for Windows"
 edition.workspace = true
 license.workspace = true
