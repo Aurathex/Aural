@@ -26,6 +26,29 @@ struct Session {
     selection: Option<SelectionSnapshot>,
 }
 
+/// Refuse a dictation shortcut that Aural's other shortcuts would also press, while the
+/// feature behind each is on.
+pub fn check_dictation_chord(
+    chord: &aural_platform::chord::Chord,
+    settings: &aural_core::settings::Settings,
+) -> Result<(), String> {
+    if settings.text.touchup {
+        validate_dictation_chord(chord)?;
+    }
+    let names = chord.names();
+    let has = |a: &str, b: &str| names.iter().any(|k| k == a || k == b);
+    let undo_keys = ["Ctrl", "Alt", "RightCtrl", "RightAlt", "Z"];
+    // A single modifier (such as Right Alt) stays allowed: many people dictate with it.
+    if crate::text::uses_ai(settings)
+        && has("Ctrl", "RightCtrl")
+        && has("Alt", "RightAlt")
+        && names.iter().all(|k| undo_keys.contains(&k.as_str()))
+    {
+        return Err("Ctrl + Alt + Z is reserved for undoing an AI rewrite. Choose a different dictation shortcut.".into());
+    }
+    Ok(())
+}
+
 pub fn validate_dictation_chord(chord: &aural_platform::chord::Chord) -> Result<(), String> {
     let names = chord.names();
     // A modifier-only subset would also start dictation when touch-up is invoked.
@@ -408,5 +431,16 @@ mod tests {
         assert!(validate_dictation_chord(&chord(&["Ctrl", "Alt", "T"])).is_err());
         assert!(validate_dictation_chord(&chord(&["Ctrl", "Alt"])).is_err());
         assert!(validate_dictation_chord(&chord(&["Ctrl", "Win"])).is_ok());
+
+        // Undo (Ctrl + Alt + Z) is in use only with AI tidy-up.
+        let mut s = aural_core::settings::Settings::default();
+        s.text.touchup = false;
+        s.text.cleanup = aural_core::settings::CleanupMode::Light;
+        assert!(check_dictation_chord(&chord(&["Ctrl", "Alt", "Z"]), &s).is_ok());
+        s.text.cleanup = aural_core::settings::CleanupMode::Ai;
+        assert!(check_dictation_chord(&chord(&["Ctrl", "Alt", "Z"]), &s).is_err());
+        assert!(check_dictation_chord(&chord(&["Ctrl", "Alt"]), &s).is_err());
+        assert!(check_dictation_chord(&chord(&["RightAlt"]), &s).is_ok());
+        assert!(check_dictation_chord(&chord(&["Ctrl", "Win"]), &s).is_ok());
     }
 }

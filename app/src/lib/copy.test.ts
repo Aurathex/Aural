@@ -234,6 +234,15 @@ describe("writing and history wording", () => {
     expect(REWORD_NUMBERS.desc).toMatch(/\$180/);
   });
 
+  it("counts AI tidy-up that is on only for one app", async () => {
+    const { usesAi } = await import("./copy");
+    const settings = (cleanup: string, app: string | null) =>
+      ({ text: { cleanup }, apps: [{ app: "outlook.exe", cleanup: app }] }) as unknown as import("./types").Settings;
+    expect(usesAi(settings("light", "ai"))).toBe(true);
+    expect(usesAi(settings("ai", null))).toBe(true);
+    expect(usesAi(settings("light", null))).toBe(false);
+  });
+
   it("explains each cleanup mode without jargon", async () => {
     const { cleanupText, KEEP_OPTIONS, keepText, appLabel, spokenTime } = await import("./copy");
     for (const m of ["off", "light", "ai"] as const) {

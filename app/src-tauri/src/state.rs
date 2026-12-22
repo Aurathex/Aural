@@ -116,6 +116,14 @@ impl App {
         lock(&self.settings).clone()
     }
 
+    /// Keep `text` for the tray's "Copy last transcript".
+    pub fn remember(&self, text: &str) {
+        *lock(&self.last_transcript) = Some(text.to_owned());
+        if let Some(item) = lock(&self.tray_paste).as_ref() {
+            let _ = item.set_enabled(true);
+        }
+    }
+
     pub fn set_notice(&self, msg: impl Into<String>) {
         *lock(&self.notice) = Some(msg.into());
     }
