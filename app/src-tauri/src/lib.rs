@@ -240,7 +240,7 @@ fn spawn_idle_unloader(app: &Arc<state::App>) {
 }
 
 pub fn run() {
-    tauri::Builder::default()
+    let mut app = tauri::Builder::default()
         .plugin(tauri_plugin_single_instance::init(|app, _args, _cwd| {
             tray::show_settings(app);
         }))
@@ -311,12 +311,16 @@ pub fn run() {
             commands::quit,
         ])
         .build(tauri::generate_context!())
-        .expect("error while running Aural")
-        .run(|handle, event| {
-            if let tauri::RunEvent::Exit = event {
-                if let Some(app) = handle.try_state::<Arc<App>>() {
-                    rewrite_review::keep_held(&app);
-                }
+        .expect("error while running Aural");
+    // Raw keyboard input registered by this process silences the hotkey hook while an
+    // Aural window is in front (see aural_platform::hook), and the framework registers
+    // its own then. Aural doesn't use it.
+    app.set_device_event_filter(tauri::DeviceEventFilter::Always);
+    app.run(|handle, event| {
+        if let tauri::RunEvent::Exit = event {
+            if let Some(app) = handle.try_state::<Arc<App>>() {
+                rewrite_review::keep_held(&app);
             }
-        });
+        }
+    });
 }

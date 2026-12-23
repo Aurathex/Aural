@@ -202,6 +202,8 @@ third-party components keep their own licenses ([THIRD_PARTY_NOTICES.md](THIRD_P
   changes a name is refused, and your own words are typed instead.
 - **Reviews wait in line.** Dictating again while a rewrite waits for your approval no
   longer replaces the first one, and each goes to the app it was meant for.
+- **Dictate from Aural's own window.** The hotkey did nothing while one of Aural's windows
+  was in front. It now works there too.
 - **Undo is more careful.** Ctrl + Alt + Z is only taken while there is a rewrite to undo,
   and is never sent after a paste that couldn't be confirmed.
 

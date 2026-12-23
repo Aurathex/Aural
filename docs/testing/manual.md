@@ -145,4 +145,5 @@ that the same preview reopens. Verify the original window caption in that previe
 - [ ] Turn on review and dictate twice before answering: both wait in line and each is
       typed into the app it was dictated for.
 - [ ] Ctrl + Alt + Z right after a rewrite puts your own words back.
+- [ ] With Aural's settings window in front, the hotkey starts a dictation.
 - [ ] Quit from the tray with a review open: the words are in History.
