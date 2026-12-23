@@ -273,12 +273,7 @@ pub fn check_with(original: &str, answer: &str, allow: Allow) -> Result<String, 
     if a.is_empty() {
         return Err(Rejected::Empty);
     }
-    let lower = a.to_lowercase();
-    let orig_lower = original.trim().to_lowercase();
-    if REPLY_OPENERS
-        .iter()
-        .any(|o| lower.starts_with(o) && !orig_lower.starts_with(o))
-    {
+    if crate::facts::opens_like_a_reply(original, a, REPLY_OPENERS) {
         return Err(Rejected::LooksLikeAReply);
     }
     let exact = |t: &String| !(allow.numbers && is_number_like(t));
@@ -292,6 +287,17 @@ pub fn check_with(original: &str, answer: &str, allow: Allow) -> Result<String, 
     }
     if let Some(t) = after.iter().find(|t| !before.contains(t)) {
         return Err(Rejected::AddedProtected(t.clone()));
+    }
+    // What may be reworded or written as digits must still say the same.
+    let changed = if allow.words {
+        crate::facts::changed(original, a)
+    } else if allow.numbers {
+        crate::facts::changed_value(original, a)
+    } else {
+        None
+    };
+    if let Some(why) = changed {
+        return Err(why);
     }
     let words = |s: &str| {
         let w = content_words(s);
@@ -521,6 +527,39 @@ mod tests {
             "i was gonna pay 180 dollars",
             "I was going to pay $180.",
             BOTH
+        )
+        .is_ok());
+    }
+
+    #[test]
+    fn rewriting_numbers_never_changes_their_value() {
+        for allow in [NUMBERS, BOTH] {
+            assert!(check_with("call me at 5 tomorrow", "Call me at 6 tomorrow.", allow).is_err());
+            assert!(check_with("it is 180 dollars", "It is $150.", allow).is_err());
+            assert!(check_with("meet at 5 pm today", "Meet at 5 AM today.", allow).is_err());
+        }
+    }
+
+    #[test]
+    fn rewording_never_changes_spoken_numbers_names_or_a_not() {
+        for (said, answer) in [
+            (
+                "the rent is nine hundred dollars",
+                "The rent is eight hundred dollars.",
+            ),
+            ("i do not want the red one", "I do want the red one."),
+            (
+                "i can't come and don't tell bob",
+                "I can't come and tell Bob.",
+            ),
+            ("Ask Ann if we cannot go.", "Ask Dan if we cannot go."),
+        ] {
+            assert!(check_with(said, answer, WORDS).is_err(), "{said}");
+        }
+        assert!(check_with(
+            "Here's the thing we was after.",
+            "Here is the thing we were after.",
+            WORDS
         )
         .is_ok());
     }

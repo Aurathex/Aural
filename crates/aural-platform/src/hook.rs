@@ -12,17 +12,21 @@ use windows::core::w;
 use windows::Win32::Foundation::{HMODULE, HWND, LPARAM, LRESULT, WPARAM};
 use windows::Win32::System::LibraryLoader::GetModuleHandleW;
 use windows::Win32::System::Threading::GetCurrentThreadId;
+use windows::Win32::UI::Accessibility::{SetWinEventHook, UnhookWinEvent, HWINEVENTHOOK};
 use windows::Win32::UI::Input::KeyboardAndMouse::{
     GetAsyncKeyState, SendInput, INPUT, INPUT_0, INPUT_KEYBOARD, KEYBDINPUT, KEYBD_EVENT_FLAGS,
     KEYEVENTF_KEYUP, VIRTUAL_KEY,
 };
-use windows::Win32::UI::Input::{RegisterRawInputDevices, RAWINPUTDEVICE, RIDEV_INPUTSINK};
+use windows::Win32::UI::Input::{
+    RegisterRawInputDevices, RAWINPUTDEVICE, RIDEV_INPUTSINK, RIDEV_REMOVE,
+};
 use windows::Win32::UI::WindowsAndMessaging::{
-    CallNextHookEx, CreateWindowExW, DefWindowProcW, DispatchMessageW, GetMessageW,
-    PostThreadMessageW, RegisterClassW, SetTimer, SetWindowsHookExW, TranslateMessage,
-    UnhookWindowsHookEx, HC_ACTION, HHOOK, HWND_MESSAGE, KBDLLHOOKSTRUCT, LLKHF_INJECTED, MSG,
-    WH_KEYBOARD_LL, WINDOW_EX_STYLE, WINDOW_STYLE, WM_INPUT, WM_KEYDOWN, WM_QUIT, WM_SYSKEYDOWN,
-    WM_TIMER, WNDCLASSW,
+    CallNextHookEx, CreateWindowExW, DefWindowProcW, DispatchMessageW, GetForegroundWindow,
+    GetMessageW, GetWindowThreadProcessId, PostThreadMessageW, RegisterClassW, SetTimer,
+    SetWindowsHookExW, TranslateMessage, UnhookWindowsHookEx, EVENT_SYSTEM_FOREGROUND, HC_ACTION,
+    HHOOK, HWND_MESSAGE, KBDLLHOOKSTRUCT, LLKHF_INJECTED, MSG, WH_KEYBOARD_LL, WINDOW_EX_STYLE,
+    WINDOW_STYLE, WINEVENT_OUTOFCONTEXT, WM_INPUT, WM_KEYDOWN, WM_QUIT, WM_SYSKEYDOWN, WM_TIMER,
+    WNDCLASSW,
 };
 
 struct HookState {
@@ -145,16 +149,57 @@ unsafe fn watch_raw_keyboard(module: Option<HMODULE>) -> Option<HWND> {
         )
     }
     .ok()?;
+    RAW_WINDOW.store(hwnd.0 as isize, Ordering::SeqCst);
+    watch_raw(!own_window_in_front()).then_some(hwnd)
+}
+
+/// The watchdog's window, for turning Raw Input off and on.
+static RAW_WINDOW: AtomicIsize = AtomicIsize::new(0);
+
+/// Turn the watchdog's Raw Input on or off. While a process has raw keyboard input
+/// registered, Windows doesn't call its keyboard hook when one of its own windows is in
+/// front, so it is off then: otherwise nobody could dictate from Aural's own window.
+fn watch_raw(on: bool) -> bool {
     let device = RAWINPUTDEVICE {
         usUsagePage: 0x01, // generic desktop
         usUsage: 0x06,     // keyboard
-        dwFlags: RIDEV_INPUTSINK,
-        hwndTarget: hwnd,
+        dwFlags: if on { RIDEV_INPUTSINK } else { RIDEV_REMOVE },
+        hwndTarget: if on {
+            HWND(RAW_WINDOW.load(Ordering::SeqCst) as *mut std::ffi::c_void)
+        } else {
+            HWND::default() // required for RIDEV_REMOVE
+        },
     };
     // SAFETY: one initialised device description.
     unsafe { RegisterRawInputDevices(&[device], std::mem::size_of::<RAWINPUTDEVICE>() as u32) }
-        .ok()?;
-    Some(hwnd)
+        .is_ok()
+}
+
+/// `window` came to the front. Delivered on the hook thread, and possibly before
+/// GetForegroundWindow reports the change.
+unsafe extern "system" fn front_changed(
+    _: HWINEVENTHOOK,
+    _: u32,
+    window: HWND,
+    _: i32,
+    _: i32,
+    _: u32,
+    _: u32,
+) {
+    watch_raw(!is_own_window(window));
+}
+
+fn is_own_window(window: HWND) -> bool {
+    let mut pid = 0;
+    // SAFETY: a valid out pointer; a window that is gone leaves it at 0.
+    unsafe { GetWindowThreadProcessId(window, Some(&mut pid)) };
+    pid == std::process::id()
+}
+
+/// Whether the window in front belongs to this process.
+fn own_window_in_front() -> bool {
+    // SAFETY: no preconditions.
+    is_own_window(unsafe { GetForegroundWindow() })
 }
 
 /// Test helper: remove the hook the way Windows does, without telling the thread.
@@ -324,7 +369,18 @@ pub fn spawn_with(
                 CURRENT_HOOK.store(hook.0 as isize, Ordering::SeqCst);
                 // Without Raw Input the watchdog has nothing to compare against and
                 // stays idle; the hook itself still works.
-                let _raw_window = watch_raw_keyboard(module);
+                let raw_window = watch_raw_keyboard(module);
+                let front_hook = raw_window.map(|_| {
+                    SetWinEventHook(
+                        EVENT_SYSTEM_FOREGROUND,
+                        EVENT_SYSTEM_FOREGROUND,
+                        None,
+                        Some(front_changed),
+                        0,
+                        0,
+                        WINEVENT_OUTOFCONTEXT,
+                    )
+                });
                 let _ = SetTimer(None, 0, WATCHDOG_MS, None);
                 let _ = ready_tx.send(Ok(GetCurrentThreadId()));
                 let mut last = (
@@ -345,10 +401,17 @@ pub fn spawn_with(
                             last_reinstall = Some(std::time::Instant::now());
                         }
                         last = now;
+                        // In case a change of the window in front was missed.
+                        if raw_window.is_some() {
+                            watch_raw(!own_window_in_front());
+                        }
                         continue;
                     }
                     let _ = TranslateMessage(&msg);
                     DispatchMessageW(&msg);
+                }
+                if let Some(h) = front_hook {
+                    let _ = UnhookWinEvent(h);
                 }
                 let current = CURRENT_HOOK.swap(0, Ordering::SeqCst);
                 let _ = UnhookWindowsHookEx(HHOOK(current as *mut std::ffi::c_void));
@@ -466,6 +529,68 @@ mod tests {
             HotkeyEvent::Up
         );
         drop(handle);
+    }
+
+    /// Raw keyboard input registered by a process keeps its own hook from being called
+    /// while one of its windows is in front. Run with `-- --ignored`.
+    #[test]
+    #[ignore]
+    fn the_hotkey_works_while_our_own_window_is_in_front() {
+        use windows::Win32::UI::WindowsAndMessaging::{
+            DestroyWindow, PeekMessageW, SetForegroundWindow, PM_REMOVE, WS_EX_TOPMOST, WS_POPUP,
+            WS_VISIBLE,
+        };
+        let (tx, rx) = std::sync::mpsc::channel();
+        let handle = spawn_with(Chord::parse(&["F13".into()]).unwrap(), tx, true).unwrap();
+        // SAFETY: a plain window owned by this thread, destroyed below.
+        let window = unsafe {
+            CreateWindowExW(
+                WS_EX_TOPMOST,
+                w!("STATIC"),
+                w!("Aural hook test"),
+                WS_POPUP | WS_VISIBLE,
+                200,
+                200,
+                200,
+                100,
+                None,
+                None,
+                None,
+                None,
+            )
+        }
+        .unwrap();
+        let pump = |ms: u64| {
+            let until = std::time::Instant::now() + Duration::from_millis(ms);
+            let mut msg = MSG::default();
+            while std::time::Instant::now() < until {
+                // SAFETY: messages of this thread's own window.
+                while unsafe { PeekMessageW(&mut msg, None, 0, 0, PM_REMOVE) }.as_bool() {
+                    unsafe { DispatchMessageW(&msg) };
+                }
+                std::thread::sleep(Duration::from_millis(10));
+            }
+        };
+        // An Alt tap lets a background process bring its window forward.
+        press(0x12, false);
+        press(0x12, true);
+        // SAFETY: a live window.
+        let _ = unsafe { SetForegroundWindow(window) };
+        pump(500);
+        assert!(
+            own_window_in_front(),
+            "the test window did not come forward"
+        );
+        while rx.try_recv().is_ok() {}
+        press(0x7C, false);
+        pump(300);
+        press(0x7C, true);
+        pump(300);
+        let seen: Vec<_> = rx.try_iter().collect();
+        // SAFETY: created above on this thread.
+        let _ = unsafe { DestroyWindow(window) };
+        drop(handle);
+        assert_eq!(seen, [HotkeyEvent::Down, HotkeyEvent::Up]);
     }
 
     /// Drives the real Windows hook with synthetic F13 presses (F13 exists on almost

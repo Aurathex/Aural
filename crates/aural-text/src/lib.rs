@@ -11,6 +11,7 @@
 
 pub mod cleanup;
 pub mod dictionary;
+mod facts;
 pub mod history;
 pub mod learn;
 pub mod profile;

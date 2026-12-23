@@ -40,15 +40,14 @@ fn start(handle: &tauri::AppHandle) -> anyhow::Result<()> {
     let mut notice = loaded.notice;
 
     let chord = match Chord::parse(&s.hotkey.keys) {
-        Ok(c) if !s.text.touchup || touchup::validate_dictation_chord(&c).is_ok() => c,
-        Ok(_) => {
-            notice = Some(
-                "Ctrl + Alt + T is reserved for AI touch-up; dictation restored to Ctrl + Win."
-                    .into(),
-            );
-            s.hotkey.keys = settings::Settings::default().hotkey.keys;
-            Chord::parse(&s.hotkey.keys)?
-        }
+        Ok(c) => match touchup::check_dictation_chord(&c, &s) {
+            Ok(()) => c,
+            Err(why) => {
+                notice = Some(format!("{why} Until then, dictation is on Ctrl + Win."));
+                s.hotkey.keys = settings::Settings::default().hotkey.keys;
+                Chord::parse(&s.hotkey.keys)?
+            }
+        },
         Err(e) => {
             notice = Some(format!(
                 "Your hotkey could not be read ({e}); Ctrl + Win restored."
@@ -241,7 +240,7 @@ fn spawn_idle_unloader(app: &Arc<state::App>) {
 }
 
 pub fn run() {
-    tauri::Builder::default()
+    let mut app = tauri::Builder::default()
         .plugin(tauri_plugin_single_instance::init(|app, _args, _cwd| {
             tray::show_settings(app);
         }))
@@ -311,6 +310,17 @@ pub fn run() {
             commands::stats_reset,
             commands::quit,
         ])
-        .run(tauri::generate_context!())
+        .build(tauri::generate_context!())
         .expect("error while running Aural");
+    // Raw keyboard input registered by this process silences the hotkey hook while an
+    // Aural window is in front (see aural_platform::hook), and the framework registers
+    // its own then. Aural doesn't use it.
+    app.set_device_event_filter(tauri::DeviceEventFilter::Always);
+    app.run(|handle, event| {
+        if let tauri::RunEvent::Exit = event {
+            if let Some(app) = handle.try_state::<Arc<App>>() {
+                rewrite_review::keep_held(&app);
+            }
+        }
+    });
 }

@@ -8,7 +8,9 @@
 use crate::Backend;
 use anyhow::{bail, Result};
 use aural_platform::gpu::AdapterMemory;
-use transcribe_rs::accel::{set_directml_device, set_ort_accelerator, OrtAccelerator};
+use transcribe_rs::accel::{
+    set_directml_device, set_ort_accelerator, set_session_threads, OrtAccelerator,
+};
 
 /// The ONNX Runtime device for a backend; ONNX models run on the processor or DirectML.
 pub fn accelerator(backend: Backend) -> Result<OrtAccelerator> {
@@ -27,6 +29,13 @@ pub fn directml_device(adapters: &[AdapterMemory], card_luid: Option<u64>) -> Op
     adapters.iter().find(|a| a.luid == card).map(|a| a.index)
 }
 
+/// Threads per ONNX session on a processor with `cores` physical cores; None leaves it to
+/// ONNX Runtime (one per core). More than eight only adds waiting: on a 16-core Core
+/// Ultra 9, eight threads are faster than sixteen and use half the processor time.
+pub fn session_threads(cores: usize) -> Option<usize> {
+    (cores > 8).then_some(8)
+}
+
 /// Set the device before loading a model (transcribe-rs reads it when it creates the
 /// model's sessions; one worker process runs one model at a time). DirectML is pointed
 /// at the separate graphics card when there is one.
@@ -40,6 +49,7 @@ pub fn select(backend: Backend) -> Result<()> {
         _ => None,
     };
     set_directml_device(device);
+    set_session_threads(session_threads(aural_platform::cpu::physical_cores()));
     Ok(())
 }
 
@@ -114,6 +124,13 @@ mod tests {
                 used_mb: arc_mb,
             },
         ]
+    }
+
+    #[test]
+    fn many_cores_do_not_mean_many_threads() {
+        assert_eq!(session_threads(16), Some(8));
+        assert_eq!(session_threads(8), None);
+        assert_eq!(session_threads(4), None);
     }
 
     #[test]

@@ -207,13 +207,17 @@ fn build_session(
 }
 
 /// Create an ONNX session with standard settings.
+///
+/// Aural patch: operators run one after another, each on all threads. Running them side
+/// by side as well needs a second thread pool that mostly waits, using twice the
+/// processor time for a slower result. The thread count can be set process-wide.
 pub fn create_session(path: &Path) -> Result<Session, ort::Error> {
-    build_session(path, None, true)
+    build_session(path, crate::accel::get_session_threads(), false)
 }
 
 /// Create an ONNX session with configurable thread count.
 pub fn create_session_with_threads(path: &Path, num_threads: usize) -> Result<Session, ort::Error> {
-    build_session(path, Some(num_threads), true)
+    build_session(path, Some(num_threads), false)
 }
 
 /// Resolve a model file path for the requested quantization level.

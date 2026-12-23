@@ -44,6 +44,16 @@ fn transcribes_via_worker_process() {
 }
 
 #[test]
+fn workers_run_at_full_speed_also_after_a_restart() {
+    let dir = tempfile::tempdir().unwrap();
+    let mut c = loaded(&["--crash-first"], dir.path());
+    assert!(c.full_speed());
+    c.transcribe(&[0.0; 320], Duration::from_secs(5)).unwrap();
+    assert_eq!(c.restarts(), 1);
+    assert!(c.full_speed());
+}
+
+#[test]
 fn restarts_crashed_worker_and_retries_once() {
     let dir = tempfile::tempdir().unwrap();
     let mut c = loaded(&["--crash-first"], dir.path());

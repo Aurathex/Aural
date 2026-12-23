@@ -66,9 +66,7 @@ pub fn save_settings(app: State<'_, Arc<App>>, settings: Settings) -> Res<AppSta
     if let Verdict::Reject(why) = validate(&chord) {
         return Err(why);
     }
-    if settings.text.touchup {
-        crate::touchup::validate_dictation_chord(&chord)?;
-    }
+    crate::touchup::check_dictation_chord(&chord, &settings)?;
     let old = app.settings();
     if old.startup.launch_at_login != settings.startup.launch_at_login {
         let exe = std::env::current_exe().map_err(err)?;
@@ -369,6 +367,9 @@ pub fn delete_aural(app: State<'_, Arc<App>>, confirmation: String) -> Res<()> {
     let plan = uninstall::plan(&app.paths, install_dir.as_deref(), registered.as_deref());
     // Validate before touching anything: a refused plan leaves Aural fully working.
     let cleanup = plan.after_exit_command().map_err(err)?;
+
+    // Nothing may be written to history once it is being deleted.
+    app.rewrites.drain();
 
     // Stop everything that holds files open.
     *lock(&app.hook) = None;

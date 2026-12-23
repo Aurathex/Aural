@@ -228,12 +228,7 @@ impl DictationIo for AppIo {
             original
                 .filter(|_| !matches!(outcome, InsertOutcome::CopiedOnly(_)))
                 .map(|original| {
-                    // Unconfirmed paste: never send undo, only copy (no window matches 0).
-                    let target = if outcome == InsertOutcome::Inserted {
-                        release_hwnd
-                    } else {
-                        0
-                    };
+                    let target = crate::rewrite_review::undo_target(outcome, release_hwnd);
                     crate::rewrite_review::Typed::new(original, target, paste)
                 }),
         );
@@ -247,17 +242,21 @@ impl DictationIo for AppIo {
         let Some(original) = self.original.take() else {
             return false;
         };
-        let replaced = self.app.rewrites.hold(crate::rewrite_review::Held {
+        let own_window = self
+            .app
+            .handle
+            .get_webview_window("main")
+            .and_then(|w| w.hwnd().ok())
+            .map_or(0, |h| h.0 as isize);
+        let held = crate::rewrite_review::Held {
             raw: raw.to_owned(),
             original,
             rewrite: text.to_owned(),
             target: release_hwnd,
             paste: self.paste_chord(),
             session: self.session.clone(),
-        });
-        if let Some(old) = replaced {
-            crate::rewrite_review::record_held(&self.app, &old, &old.original);
-        }
+        };
+        self.app.rewrites.hold(held, own_window);
         crate::tray::show_settings(&self.app.handle);
         self.app.broadcast();
         true
@@ -268,10 +267,7 @@ impl DictationIo for AppIo {
     }
 
     fn remember(&mut self, text: &str) {
-        *lock(&self.app.last_transcript) = Some(text.to_owned());
-        if let Some(item) = lock(&self.app.tray_paste).as_ref() {
-            let _ = item.set_enabled(true);
-        }
+        self.app.remember(text);
     }
 
     fn pill(&mut self, mut view: PillView) {

@@ -137,3 +137,13 @@ that the same preview reopens. Verify the original window caption in that previe
 - [ ] Turn on review: Insert rewrite, Insert original and Cancel each do what they say.
 - [ ] History: Changes marks the differences; Copy original copies your words.
 - [ ] Repeat the undo check in a browser text box, Word and a chat app.
+
+## 0.3.7 checks
+
+- [ ] Upgrade over an older version: settings, history and models are kept.
+- [ ] Dictate a sentence: the text is typed noticeably sooner than before.
+- [ ] Turn on review and dictate twice before answering: both wait in line and each is
+      typed into the app it was dictated for.
+- [ ] Ctrl + Alt + Z right after a rewrite puts your own words back.
+- [ ] With Aural's settings window in front, the hotkey starts a dictation.
+- [ ] Quit from the tray with a review open: the words are in History.

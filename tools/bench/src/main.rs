@@ -14,6 +14,14 @@ fn default_threads() -> usize {
 
 fn main() -> Result<()> {
     let cli = Cli::parse();
+    // As the app does for its workers, so the numbers are the ones people get.
+    // SAFETY: the pseudo-handle of this process is always valid.
+    let this = unsafe {
+        std::os::windows::io::BorrowedHandle::borrow_raw(
+            windows_sys::Win32::System::Threading::GetCurrentProcess().cast(),
+        )
+    };
+    aural_platform::power::keep_full_speed(this)?;
     let threads = cli.threads.unwrap_or_else(default_threads);
 
     let tsv = std::fs::read_to_string(&cli.corpus)

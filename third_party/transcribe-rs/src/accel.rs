@@ -308,6 +308,25 @@ pub fn get_whisper_gpu_device() -> i32 {
 // Tests
 // ---------------------------------------------------------------------------
 
+// Aural patch: threads for each ONNX session (0 = ONNX Runtime's default, one per core).
+static SESSION_THREADS: std::sync::atomic::AtomicUsize = std::sync::atomic::AtomicUsize::new(0);
+
+/// Threads for every session created from now on; None for ONNX Runtime's default.
+pub fn set_session_threads(threads: Option<usize>) {
+    SESSION_THREADS.store(
+        threads.unwrap_or(0),
+        std::sync::atomic::Ordering::Relaxed,
+    );
+}
+
+/// The thread count set with [`set_session_threads`].
+pub fn get_session_threads() -> Option<usize> {
+    match SESSION_THREADS.load(std::sync::atomic::Ordering::Relaxed) {
+        0 => None,
+        n => Some(n),
+    }
+}
+
 #[cfg(test)]
 mod tests {
     use super::*;

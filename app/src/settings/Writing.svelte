@@ -1,6 +1,6 @@
 <script lang="ts">
   import { call } from "../lib/api";
-  import { appLabel, cleanupText, REVIEW_REWRITE, REWORD_NUMBERS, REWORD_WORDS, slowPcWarning, STYLES } from "../lib/copy";
+  import { appLabel, cleanupText, REVIEW_REWRITE, REWORD_NUMBERS, REWORD_WORDS, slowPcWarning, STYLES, usesAi } from "../lib/copy";
   import { formatBytes } from "../lib/format";
   import type { AiStyle, AppProfile, AppState, CleanupMode, DictionaryEntry, PasteShortcut, Settings } from "../lib/types";
 
@@ -31,6 +31,7 @@
   const setText = (patch: Partial<Settings["text"]>) =>
     save({ ...app.settings, text: { ...app.settings.text, ...patch } });
   let style = $derived(STYLES.find((x) => x.id === app.settings.text.ai_style) ?? STYLES[0]!);
+  let aiInUse = $derived(usesAi(app.settings));
   let rewordSwitches = $derived(
     [
       ...(app.settings.text.ai_style === "mine" ? [{ key: "ai_reword_words" as const, copy: REWORD_WORDS }] : []),
@@ -116,7 +117,7 @@
           {/each}
         </div>
       </div>
-      {#if app.settings.text.cleanup === "ai"}
+      {#if aiInUse}
         <div class="row note"><div class="text desc">{slowPcWarning(app.hardware.total_ram_mb)}</div></div>
         <div class="row">
           <div class="text">
@@ -186,7 +187,7 @@
           </div>
         </div>
       {/each}
-      {#if app.settings.text.cleanup === "ai" && !anyInstalled}
+      {#if aiInUse && !anyInstalled}
         <div class="row note"><div class="text desc">Until a writing helper is downloaded, the light tidy-up is used.</div></div>
       {/if}
     </div>

@@ -3,8 +3,8 @@
 //! Expected model directory: `encoder-model[.int8].onnx`, `decoder_joint-model[.int8].onnx`,
 //! `nemo128.onnx`, `vocab.txt`.
 //!
-//! transcribe-rs 0.3 sizes the ONNX Runtime thread pool itself, so `--threads` is not
-//! applied to this engine.
+//! The thread count comes from `onnx_accel::session_threads`, so `--threads` is not applied
+//! to this engine.
 
 use crate::Backend;
 use crate::Transcriber;

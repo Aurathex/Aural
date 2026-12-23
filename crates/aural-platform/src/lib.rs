@@ -11,3 +11,5 @@ pub mod install;
 
 #[cfg(windows)]
 pub mod hook;
+#[cfg(windows)]
+pub mod power;
